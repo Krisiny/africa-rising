@@ -861,11 +861,7 @@ def draw_mode(surface, app) -> None:
             continue
         sink = 3 if hover and panel.collidepoint(hover) else 0
         face = pygame.FRect(panel).move(0, 60 * (1 - appear) + sink + 2.2 * math.sin(t * 2.2 + k * 1.6))
-        ui.panel(surface, face, ui.GAIN if not sink else ui.shade(ui.GAIN, 1.15), ui.INK, depth=7 - sink,
-                 side=ui.GAIN_DARK, chamfer=4)
-        ui.kente(surface, (face.x + 1, face.y + 1, face.w - 2, 7), t * 10 * (1 if k else -1))
-        ui.text(surface, label, (face.centerx, face.bottom - 30), 3, ui.WHITE, "center", True,
-                shadow=ui.GAIN_DARK, outline=ui.INK)
+        gfx.blit(surface, _mode_card(label, face.w, face.h, bool(sink)), (face.x - 4, face.y - 4))
         if k == 0:
             ui.pawn(surface, (face.centerx, face.y + 96), colors[0], 4, shadow=False,
                     lift=4 * abs(math.sin(t * 3)))
@@ -874,6 +870,30 @@ def draw_mode(surface, app) -> None:
                 px = face.centerx + (i - (min(5, len(colors)) - 1) / 2) * 34
                 ui.pawn(surface, (px, face.y + 96), col, 3, shadow=False, lift=4 * abs(math.sin(t * 3 + i * 0.7)))
     ui.prompt(surface, _say(app, "mode_prompt"), (W // 2, 326), t)
+
+
+_card_cache: dict = {}
+
+
+def _mode_card(label: str, w: float, h: float, lit: bool):
+    """A whole game-style panel (panel, kente strip and label) as one ready picture."""
+    key = (label, w, h, lit, gfx.S)
+    if key not in _card_cache:
+        def draw(s):
+            face = pygame.Rect(4, 4, round(w), round(h))
+            ui.panel(s, face, ui.shade(ui.GAIN, 1.15) if lit else ui.GAIN, ui.INK, depth=4 if lit else 7,
+                     side=ui.GAIN_DARK, chamfer=4)
+            ui.kente(s, (face.x + 6, face.y + 4, face.w - 12, 7))
+            ui.text(s, label, (face.centerx, face.bottom - 30), 3, ui.WHITE, "center", True,
+                    shadow=ui.GAIN_DARK, outline=ui.INK)
+        _card_cache[key] = ui.prep(_surface_with(draw, (w + 12, h + 22)))
+    return _card_cache[key]
+
+
+def _surface_with(draw, size):
+    surf = gfx.surface(size)
+    draw(surf)
+    return surf
 
 
 def draw_country(surface, app) -> None:
@@ -926,14 +946,7 @@ def draw_sound(surface, app) -> None:
         r = round(70 + 60 * phase)
         if phase < 0.85:
             gfx.circle(surface, ui.GOLD_LIGHT if k % 2 else ui.WHITE, center, r, 1.5)
-    gfx.circle(surface, ui.INK, center, 72 + 3 * beat)
-    gfx.circle(surface, ui.GOLD, center, 70.5 + 3 * beat)
-    gfx.circle(surface, ui.CREAM, center, 67.5 + 3 * beat)
-    icon = ui.image("sound.png", 100)
-    if icon is not None:
-        gfx.place(surface, icon, center, "center")
-    else:
-        ui.draw_icon(surface, "speaker", center, 8)
+    gfx.place(surface, _speaker_disc(), center, "center")
     for i in range(14):                                  # equaliser bars along the ground
         h = 6 + 26 * abs(math.sin(t * (3 + i % 4) + i * 1.7)) * (0.5 + 0.5 * beat)
         x = 22 + i * 13
@@ -945,6 +958,23 @@ def draw_sound(surface, app) -> None:
     ui.text(surface, TEXT["sound_title"], (282 + shake[0], 232 + shake[1]), 7, ui.WHITE, "center", True,
             outline=ui.INK, depth=5, depth_color=ui.LOSS_DARK, gradient=[ui.WHITE, ui.GOLD_LIGHT, ui.GOLD])
     ui.prompt(surface, _say(app, "sound_continue"), (W // 2, 330), t)
+
+
+def _speaker_disc():
+    key = ("speaker", gfx.S)
+    if key not in _card_cache:
+        def draw(s):
+            c = (78, 78)
+            gfx.circle(s, ui.INK, c, 73.5)
+            gfx.circle(s, ui.GOLD, c, 72)
+            gfx.circle(s, ui.CREAM, c, 69)
+            icon = ui.image("sound.png", 100)
+            if icon is not None:
+                gfx.place(s, icon, c, "center")
+            else:
+                ui.draw_icon(s, "speaker", c, 8)
+        _card_cache[key] = ui.prep(_surface_with(draw, (156, 156)))
+    return _card_cache[key]
 
 
 def draw_credits(surface, app) -> None:
