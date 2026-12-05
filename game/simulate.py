@@ -64,7 +64,7 @@ def run(content: Content, games: int = 200, seed: int = 12345) -> bool:
 
 def _play_one(content: Content, rng: random.Random, c: Checker, folder: Path, number: int) -> int:
     """One random game with undo, save/load and maybe an early end. Returns turns played."""
-    rounds = rng.choice([1, 2, 3, 3, 3])
+    rounds = rng.choice([1, 2, 3, 8, 8])
     save = folder / f"save{number}.json"
     log = folder / f"log{number}.csv"
     state = GameState(content, rounds)
@@ -82,8 +82,8 @@ def _play_one(content: Content, rng: random.Random, c: Checker, folder: Path, nu
         code = state.current_team
         before = state.positions[code]
         value = rng.randint(1, 6)
-        old = state.shuffle_board(rng)
-        c.check(sorted(old) == sorted(state.board), f"{tag}: shuffling lost an event")
+        state.shuffle_board(rng)
+        c.check(len(set(state.board)) == content.n_tiles, f"{tag}: an event is twice on the board")
         path = state.roll(value)
         c.check(path == move(before, value, content.n_tiles), f"{tag}: wrong hop path")
         c.check(START not in path and state.positions[code] == path[-1], f"{tag}: bad landing")
@@ -120,6 +120,10 @@ def _play_one(content: Content, rng: random.Random, c: Checker, folder: Path, nu
         persist(state, save, log)
 
     _check_totals(state, c, tag)
+    if len(content.events) >= content.n_tiles + rounds - 1:     # nobody gets the same question twice
+        for code in content.codes:
+            mine = [r.event_id for r in state.history if r.code == code]
+            c.check(len(mine) == len(set(mine)), f"{tag}: {code} got the same question twice")
     c.check(not save.exists(), f"{tag}: save not deleted after the game finished")
     c.check(_log_rows(log) == len(state.history), f"{tag}: log has {_log_rows(log)} rows, "
                                                   f"expected {len(state.history)}")

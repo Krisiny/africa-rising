@@ -59,7 +59,8 @@ class Content:
 
     @property
     def n_tiles(self) -> int:
-        return len(self.events)
+        """Tiles on the board. With more events than tiles, the events take turns."""
+        return min(len(self.events), BOARD_TILES)
 
     @property
     def codes(self) -> list[str]:
@@ -154,7 +155,8 @@ HEADERS = {
 }
 OPTIONS = ("option_1", "option_2", "option_3")
 COUNTRY_LIMITS = (2, 6)
-EVENT_LIMITS = (4, 12)      # what the board layout fits
+EVENT_LIMITS = (4, 40)
+BOARD_TILES = 8             # the board has 8 tiles; extra events are dealt onto them at random
 FACT_LIMITS = (3, 4)
 
 # What belongs in each column, for the "how to fix it" part of a problem.

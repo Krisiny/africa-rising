@@ -259,7 +259,7 @@ def draw_board_scene(surface, app, still: bool = False) -> None:
     state = app.state
     t = 0.0 if still else app.scene_time
     clock = 0.0 if still else app.clock
-    scenery.draw(surface, "day", clock)
+    scenery.draw(surface, "day", clock, parallax=False)
     layout = app.layout
 
     # top bar: logo and round
@@ -279,11 +279,19 @@ def draw_board_scene(surface, app, still: bool = False) -> None:
     if app.scene == "moving" and mover:
         press = board.landing_press(layout, mover, app.scene_time, ui.secs(app.HOP))
 
-    board.draw_platform(surface, layout)
-    _draw_tray(surface, layout)
     events = [state.event_at(i) for i in range(1, state.n_tiles + 1)]
-    board.draw_tiles(surface, layout, app.content, highlight, landed, clock, press, t, events,
-                     None if still else app.flip, app.clock)
+    flipping = (not still and app.flip is not None and app.clock < app.flip[1] + 1.4)
+    if still or flipping or press or landed:
+        board.draw_platform(surface, layout)
+        _draw_tray(surface, layout)
+        board.draw_tiles(surface, layout, app.content, highlight, landed, clock, press, t, events,
+                         app.flip if flipping else None, app.clock)
+    else:
+        def static(layer):
+            board.draw_platform(layer, layout)
+            _draw_tray(layer, layout)
+            board.draw_tiles(layer, layout, app.content, highlight, None, 0.0, None, 0.0, events)
+        _layer(surface, app, "board", (tuple(state.board), highlight), _board_area(layout), static)
     hidden = mover["code"] if mover and app.scene == "moving" else None
     board.draw_tokens(surface, layout, app.content, positions, hidden,
                       current if app.scene in ("turn", "score") else None, clock)
@@ -298,7 +306,12 @@ def draw_board_scene(surface, app, still: bool = False) -> None:
 
     leaders = [s.code for s in state.ranking() if s.place == 1] if state.history else []
     flash = app.record.code if app.scene == "score" and app.record else None
-    board.draw_scoreboard(surface, app.content, app.shown_scores, leaders, current, clock, flash, t)
+    if still or flash:
+        board.draw_scoreboard(surface, app.content, app.shown_scores, leaders, current, clock, flash, t)
+    else:
+        scores = tuple(round(app.shown_scores[c]) for c in state.codes)
+        _layer(surface, app, "scores", (scores, tuple(leaders), current), board.SCOREBOARD.inflate(16, 60),
+               lambda layer: board.draw_scoreboard(layer, app.content, app.shown_scores, leaders, current))
     if flash:
         _score_popup(surface, app, t)
 
@@ -307,6 +320,27 @@ def draw_board_scene(surface, app, still: bool = False) -> None:
               2, ui.WHITE, min_w=160)
     if app.scene == "turn" and not still:
         ui.prompt(surface, _say(app, "space_to_roll"), (board.BOARD_CENTER[0], 338), t)
+
+
+def _board_area(layout) -> pygame.Rect:
+    pts = layout.outline()
+    xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+    return pygame.Rect(int(min(xs)) - 10, int(min(ys)) - 12, int(max(xs) - min(xs)) + 30,
+                       int(max(ys) - min(ys)) + board.PLATFORM_DEPTH + 30)
+
+
+def _layer(surface, app, name: str, key, area: pygame.Rect, draw) -> None:
+    """Keep a drawn layer (only redrawn when `key` changes) and copy its `area` onto the screen."""
+    layers = app.__dict__.setdefault("layers", {})
+    held = layers.get(name)
+    if held is None or held[0] != (key, gfx.S):
+        surf = held[1] if held is not None else gfx.surface((W, H))
+        surf.fill((0, 0, 0, 0))
+        draw(surf)
+        surf = ui.prep(surf)
+        layers[name] = held = ((key, gfx.S), surf)
+    r = gfx.R(area)
+    surface.blit(held[1], r.topleft, r)
 
 
 def _draw_tray(surface, layout) -> None:
@@ -335,9 +369,25 @@ def _draw_die(surface, app, t: float) -> None:
         angles = board.die_angles(value, 0, seed)
         if app.scene == "moving" and t < 0.25:            # a tiny wobble as it settles
             angles = (angles[0] + 0.06 * math.sin(t * 40) * (1 - t / 0.25), angles[1], angles[2])
+        else:                                             # resting: a ready-made picture (fast)
+            gfx.fellipse(surface, (0x24, 0x48, 0x2A), x + 2, y + 3, 30, 12.6)
+            gfx.place(surface, _die_sprite(value, seed, size), (x, y - 0.87 * size - 3), "center")
+            return
     shadow_w = max(10, 30 - height / 2)
     gfx.fellipse(surface, (0x24, 0x48, 0x2A), x + dx + 2, y + dy + 3, shadow_w, shadow_w * 0.42)
     board.draw_die(surface, (x + dx, y + dy - 0.87 * size - 3 - height), size, angles)
+
+
+_die_cache: dict = {}
+
+
+def _die_sprite(value: int, seed: int, size: float):
+    key = (value, seed % 4, size, gfx.S)
+    if key not in _die_cache:
+        box = size * 3.2
+        _die_cache[key] = ui.supersample((box, box), lambda s: board.draw_die(
+            s, (box / 2, box / 2), size, board.die_angles(value, 0, seed)))
+    return _die_cache[key]
 
 
 def _score_popup(surface, app, t: float) -> None:
@@ -356,11 +406,12 @@ def _score_popup(surface, app, t: float) -> None:
 # ----- Event card ------------------------------------------------------------------
 
 def _board_backdrop(surface, app) -> None:
-    """The board, frozen and darkened, behind the question and the answer."""
+    """The board, frozen and darkened, behind the question (and later the answer)."""
     if app.backdrop is None:
         app.backdrop = gfx.surface((W, H), alpha=False)
         draw_board_scene(app.backdrop, app, still=True)
         ui.darken(app.backdrop, gfx.screen_rect(), 120)
+        app.board_still = app.backdrop
     surface.blit(app.backdrop, (0, 0))
 
 
@@ -371,11 +422,11 @@ def draw_event(surface, app) -> None:
     code = state.current_team
     country = app.content.country(code)
     event = state.current_event
-    slide = round((1 - ui.ease_back(min(1.0, t / 0.45))) * 300)
-    card = CARD.move(0, slide)
+    slide = (1 - ui.ease_back(min(1.0, t / 0.5))) * 300
+    card = pygame.FRect(CARD).move(0, slide)
 
     ui.panel(surface, card, ui.CREAM, depth=5)
-    head = pygame.Rect(card.x + 1, card.y + 1, card.w - 2, 20)
+    head = pygame.FRect(card.x + 1, card.y + 1, card.w - 2, 20)
     gfx.rect(surface, country.color, head, 0, 6)
     ui.kente(surface, (card.x + 1, head.bottom, card.w - 2, 5), t * 12)
     ui.pawn(surface, (card.x + 16, head.bottom - 2), country.color, 1, shadow=False)
@@ -393,39 +444,59 @@ def draw_event(surface, app) -> None:
     title = ui.text(surface, event.title, (x + 28, y + (0 if tsize == 4 else 3)), tsize, ui.INK, bold=True,
                     shadow=ui.CREAM_DARK)
     ui.draw_icon(surface, "up" if good else "down", (title.right + 10, title.centery - 1), 2)
-    rect = ui.paragraph(surface, event.description, (x, y + 44), 2, ui.INK, width)
-    _draw_options_and_card(surface, app, event, country, x, width, rect.bottom + 8, slide, t)
+    lines = len(ui.wrap(event.description, 2, width))
+    ui.paragraph(surface, event.description, (x, y + 44), 2, ui.INK, width)
+    top = CARD.y + 21 + 12 + 44 + lines * ui.line_h(2) + 4
+    _draw_options_and_card(surface, app, event, country, x, width, top, slide, t)
 
 
 def _draw_timer(surface, app, card) -> None:
-    seconds = max(0, math.ceil(app.timer_left - 1e-6))
-    last = app.timer_left <= 5
-    label = TEXT["times_up"] if app.timer_left <= 0 else TEXT["seconds_left"].format(seconds=seconds)
-    ui.text(surface, label, (card.right - 10, card.y + 11), 2, ui.WHITE if not last else ui.GOLD_LIGHT,
-            "midright", True, outline=ui.INK)
+    """A round timer that drains smoothly: green, then gold, then red for the last seconds."""
+    total = max(1, config.TIMER_SECONDS)
+    left = max(0.0, app.timer_left)
+    frac = left / total
+    cx, cy = card.right - 26, card.y + 26
+    r = 17
+    last = left <= 10
+    beat = (1 + 0.06 * math.sin(app.scene_time * 2 * math.pi)) if last and left > 0 else 1.0
+    color = ui.mix(ui.GOLD, ui.GAIN, (frac - 0.25) / 0.35) if frac > 0.25 else ui.mix(ui.LOSS, ui.GOLD, frac / 0.25)
+    gfx.circle(surface, ui.INK, (cx, cy + 2), r * beat + 2.5)
+    gfx.circle(surface, ui.INK, (cx, cy), r * beat + 2.5)
+    gfx.circle(surface, ui.CREAM, (cx, cy), r * beat + 1)
+    gfx.farc(surface, ui.CREAM_DARK, cx, cy, 2 * (r - 2) * beat, 2 * (r - 2) * beat, 0, 2 * math.pi, 3.6)
+    if frac > 0.002:
+        gfx.farc(surface, color, cx, cy, 2 * (r - 2) * beat, 2 * (r - 2) * beat,
+                 math.pi / 2, math.pi / 2 + 2 * math.pi * frac, 3.6)
+        end = math.pi / 2 + 2 * math.pi * frac
+        gfx.circle(surface, ui.shade(color, 1.3), (cx + math.cos(end) * (r - 2) * beat, cy - math.sin(end) * (r - 2) * beat), 2.2)
+    seconds = math.ceil(left - 1e-6)
+    ui.text(surface, str(seconds), (cx, cy), 2, ui.LOSS if left <= 5 else ui.INK, "center", True, scale=beat)
+    if left <= 0 and int(app.scene_time * 2) % 2 == 0:
+        ui.text(surface, TEXT["times_up"], (cx - r - 10, cy), 2, ui.LOSS, "midright", True, outline=ui.WHITE)
 
 
-def _draw_options_and_card(surface, app, event, country, x: int, width: int, top: int,
-                           slide: int, t: float) -> None:
-    """The three option buttons and, below them, the country card."""
+def _draw_options_and_card(surface, app, event, country, x: float, width: float, top: float,
+                           slide: float, t: float) -> None:
+    """The three option buttons and, below them, the country card. `top` is where
+    the buttons end up; `slide` moves everything while the card slides in."""
     gap = 10
-    bw = (width - 2 * gap) // 3
+    x = round(x)
+    bw = (round(width) - 2 * gap) // 3
     options = _in_order(app, event.options)
     bh = max(ui.Button.height_for(o, bw) for o in options)
     hover = _hover(app)
     app.buttons = []
     for i, option in enumerate(options):
-        rect = pygame.Rect(x + i * (bw + gap), top - slide, bw, bh)
-        button = ui.Button(rect.move(0, slide), i + 1, option)       # where it ends up (for taps)
+        button = ui.Button(pygame.Rect(x + i * (bw + gap), round(top), bw, bh), i + 1, option)   # final place (taps)
         app.buttons.append(button)
-        rise = round(14 * (1 - ui.ease_back(min(1.0, max(0.0, (t - 0.25 - i * 0.08) / 0.3)))))
-        shown = ui.Button(rect, i + 1, option)
-        if t > 0.25 + i * 0.08:
-            shown.draw(surface, hover is not None and button.hit(hover), rise)
+        k = (t - 0.28 - i * 0.08) / 0.35
+        if k > 0:
+            rise = 14 * (1 - ui.ease_back(min(1.0, k)))
+            button.draw(surface, hover is not None and button.hit(hover), rise, slide)
 
     if app.show_card:
-        y = top - slide + bh + 14
-        room = CARD.bottom - 8 - (y + slide)
+        y = top + slide + bh + 14
+        room = CARD.bottom - 8 - (y - slide)
         size = 2 if room >= 20 + 4 * 20 else 1
         step = 20 if size == 2 else 12
         ui.text(surface, country.name, (x, y), size, country.color, bold=True, shadow=ui.CREAM_DARK)
@@ -451,8 +522,26 @@ REVEAL_NUMBER = (320, 116)
 _ray_layer = None
 
 
+def _reveal_backdrop(surface, app, main) -> None:
+    """The frozen board with soft light rays and a glow, drawn once per answer."""
+    if app.backdrop is None:
+        base = getattr(app, "board_still", None)
+        app.backdrop = gfx.surface((W, H), alpha=False)
+        if base is not None:
+            app.backdrop.blit(base, (0, 0))
+        else:
+            draw_board_scene(app.backdrop, app, still=True)
+            ui.darken(app.backdrop, gfx.screen_rect(), 120)
+        ui.darken(app.backdrop, gfx.screen_rect(), 40)
+        glow = gfx.surface((W, H))
+        ui.rays(glow, REVEAL_NUMBER, 430, (*ui.shade(main, 1.4), 55), 0.12, 16)
+        for i in range(16):
+            gfx.circle(glow, (*ui.shade(main, 1.5), 9), REVEAL_NUMBER, 150 - i * 7)
+        app.backdrop.blit(glow, (0, 0))
+    surface.blit(app.backdrop, (0, 0))
+
+
 def draw_reveal(surface, app) -> None:
-    _board_backdrop(surface, app)
     t = app.scene_time
     record = app.record
     country = app.content.country(record.code)
@@ -462,101 +551,99 @@ def draw_reveal(surface, app) -> None:
     main, dark = ui.value_color(delta), ui.value_dark(delta)
     if delta == 0:
         main, dark = ui.GREY, ui.GREY_DARK
-
-    # a soft, turning sunburst in green (growth), red (a drop) or grey (no change)
+    _reveal_backdrop(surface, app, main)
     cx, cy = REVEAL_NUMBER
-    global _ray_layer
-    if _ray_layer is None or _ray_layer.get_size() != surface.get_size():
-        _ray_layer = gfx.surface((W, H))
-    _ray_layer.fill((0, 0, 0, 0))
-    ui.rays(_ray_layer, (cx, cy), 430, (*ui.shade(main, 1.4), 80), t * 0.3, 14)
-    surface.blit(_ray_layer, (0, 0))
-    _medallion(surface, (cx, cy), 64, main, dark, t)
+
+    # the coin: copper (+1), silver (+2) or gold (+3 and more) flips in;
+    # a loss leaves only a dark outline where the coin should be
+    kind = ui.medal_kind(delta)
+    spin = 1 - ui.ease_out(min(1.0, t / 0.55)) if kind in ui.METALS else 0.0
+    if kind in ui.METALS or t > 0.05:
+        ui.medal(surface, (cx, cy + 4), 66, kind, t, spin)
     app.fx.draw(surface)
 
-    # who chose what, on a ribbon in the team's colour
     ui.ribbon(surface, (W // 2, 18), TEXT["chose"].format(name=country.name, option=event.options[record.choice]),
               country.color, 2, ui.WHITE)
 
-    # the big number: drops in, then counts up
-    shown = app.count_value()
-    label = ui.signed_pct(shown)
-    full = 9
-    while full > 5 and ui.width(ui.signed_pct(delta), full, True) > 150:
-        full -= 1
-    pop = ui.ease_back(min(1.0, t / 0.3))
-    size = full if pop > 0.98 else max(3, round(full * (0.55 + 0.45 * pop)))
-    ui.text(surface, label, (cx + 2, cy - 2), size, ui.WHITE, "center", True,
-                  outline=ui.INK, depth=4, depth_color=dark, gradient=[ui.WHITE, ui.shade(main, 1.6), ui.shade(main, 1.3)])
+    # the big number: pops in, then counts up
+    label = ui.signed_pct(app.count_value())
+    pop = 0.5 + 0.5 * ui.ease_back(min(1.0, t / 0.35))
+    ui.text(surface, label, (cx + 1, cy - 2), _number_size(delta), ui.WHITE, "center", True, outline=ui.INK,
+            depth=4, depth_color=dark, gradient=[ui.WHITE, ui.shade(main, 1.6), ui.shade(main, 1.3)], scale=pop)
 
     if app.counted:
         since = t - app.counted_at
         if record.best:
-            k = ui.ease_back(min(1.0, since / 0.3))
-            ui.ribbon(surface, (cx, 206 - 20 * (1 - k)), TEXT["best_move"], ui.GOLD, 3, ui.INK)
+            k = ui.ease_back(min(1.0, since / 0.35))
+            ui.ribbon(surface, (cx, 210 - 20 * (1 - k)), TEXT["best_move"], ui.GOLD, 3, ui.INK)
             for side in (-1, 1):
-                ui.draw_icon(surface, "star", (cx + side * (110 + 4 * math.sin(t * 6)), 204), 2)
+                ui.draw_icon(surface, "star", (cx + side * (112 + 4 * math.sin(t * 5)), 208), 2)
         else:
             names = TEXT["options_join"].join(event.options[i] for i in result.best_indices)
             line = TEXT["best_for"].format(name=country.name, options=names, value=ui.signed_pct(result.best_value))
-            box_w = min(W - 20, ui.width(line, 2, True) + 24)
-            box = pygame.Rect(0, 0, box_w, 22)
-            box.center = (cx, 206)
-            ui.panel(surface, box, ui.INK, ui.GOLD, chamfer=2, light=ui.GREY_DARK, dark=ui.INK)
+            box = pygame.FRect(0, 0, min(W - 20, ui.width(line, 2, True) + 24), 22)
+            box.center = (cx, 210 + 6 * (1 - ui.ease_out(min(1.0, since / 0.3))))
+            ui.panel(surface, box, ui.INK, ui.GOLD, light=ui.GREY_DARK, dark=ui.INK, radius=11)
             ui.text(surface, line, box.center, 2, ui.GOLD_LIGHT, "center", True)
 
     # all three options with their values, in the order they were shown
     order = _shown_order(app, event.options)
     col_w = (REVEAL.w - 20) // 3
-    y = 224
     for slot, i in enumerate(order):
-        rect = pygame.Rect(REVEAL.x + 10 + slot * col_w, y, col_w - 8, 44)
-        appear = ui.ease_back(min(1.0, max(0.0, (t - 0.35 - slot * 0.1) / 0.3)))
+        appear = ui.ease_back(min(1.0, max(0.0, (t - 0.35 - slot * 0.1) / 0.35)))
         if appear <= 0:
             continue
-        rect.y += round(12 * (1 - appear))
+        rect = pygame.FRect(REVEAL.x + 10 + slot * col_w, 228 + 12 * (1 - appear), col_w - 8, 44)
         chosen = i == record.choice
-        best = i in result.best_indices
         ui.panel(surface, rect, ui.GOLD_LIGHT if chosen else ui.CREAM, ui.INK, depth=3,
-                 side=ui.GOLD_DARK if chosen else ui.CREAM_DARK)
-        size = 2 if len(ui.wrap(event.options[i], 2, rect.w - 74, True)) <= 2 else 1
-        lines = ui.wrap(event.options[i], size, rect.w - 74, True)[:2]
-        step = 18 if size == 2 else 12
-        top = rect.y + (rect.h - 3 - len(lines) * step) // 2 + (1 if size == 2 else 2)
+                 side=ui.GOLD_DARK if chosen else ui.CREAM_DARK, radius=7)
+        size = next((sz for sz in (2, 1.6, 1.35) if len(ui.wrap(event.options[i], sz, rect.w - 74, True)) <= 2), 1.25)
+        lines = ui.wrap(event.options[i], size, rect.w - 74, True)[:3]
+        step = ui.line_h(size) - 2
+        top = rect.y + (rect.h - 3 - len(lines) * step) / 2 + 1
         for k, line in enumerate(lines):
-            ui.text(surface, line, (rect.x + 8, top + k * step), size, ui.INK, bold=size == 1)
+            ui.text(surface, line, (rect.x + 9, top + k * step), size, ui.INK, bold=True)
         value = result.values[i]
-        v = ui.text(surface, ui.signed_pct(value), (rect.right - 8, rect.centery), 2, ui.value_color(value),
+        v = ui.text(surface, ui.signed_pct(value), (rect.right - 9, rect.centery), 2, ui.value_color(value),
                     "midright", True)
         ui.trend_mark(surface, (v.left - 8, rect.centery), value, 1)
-        if best:
-            ui.draw_icon(surface, "star", (rect.right - 4, rect.y + 2), 1)
+        if i in result.best_indices:
+            ui.draw_icon(surface, "star", (rect.right - 4, rect.y + 2), 1.2)
 
-    # why, on a paper strip
-    box = pygame.Rect(REVEAL.x + 10, 276, REVEAL.w - 20, 50)
-    if t > 0.5:
-        ui.panel(surface, box, ui.CREAM, ui.INK, depth=3)
-        ui.paragraph(surface, result.reason, (box.x + 10, box.y + 6), 2, ui.INK, box.w - 20, max_lines=2,
-                     gap=20)
-    ui.prompt(surface, _say(app, "space_continue"), (W // 2, 344), t)
+    box = pygame.FRect(REVEAL.x + 10, 280, REVEAL.w - 20, 48)
+    k = ui.ease_out(min(1.0, max(0.0, (t - 0.5) / 0.35)))
+    if k > 0:
+        box.y += 10 * (1 - k)
+        ui.panel(surface, box, ui.CREAM, ui.INK, depth=3, radius=8)
+        ui.paragraph(surface, result.reason, (box.x + 10, box.y + 7), 2, ui.INK, box.w - 20, max_lines=2, gap=20)
+    ui.prompt(surface, _say(app, "space_continue"), (W // 2, 345), t)
 
 
-def _medallion(surface, center, r: int, main, dark, t: float) -> None:
-    """A big 3D coin behind the number, with a rim, an inner ring and a shine."""
-    cx, cy = center
-    wob = 2 * math.sin(t * 5)
-    gfx.circle(surface, ui.INK, (cx, cy + 6), r + 3 + wob)
-    gfx.circle(surface, dark, (cx, cy + 6), r + 2 + wob)
-    gfx.circle(surface, ui.INK, (cx, cy), r + 3 + wob)
-    gfx.circle(surface, ui.shade(main, 1.25), (cx, cy), r + 2 + wob)
-    gfx.circle(surface, main, (cx, cy), r - 2 + wob)
-    gfx.circle(surface, ui.shade(main, 0.8), (cx, cy), r - 8 + wob, 1.5)
-    for k in range(12):                                   # little studs around the rim
-        a = k * math.pi / 6 + t * 0.4
-        gfx.circle(surface, ui.shade(main, 1.5), (cx + math.cos(a) * (r - 4 + wob), cy + math.sin(a) * (r - 4 + wob)), 1.2)
-    shine = pygame.Rect(0, 0, r, r)
-    shine.center = (round(cx - r / 3), round(cy - r / 3))
-    gfx.arc(surface, ui.shade(main, 1.7), shine, math.radians(100), math.radians(170), 2.5)
+def _number_size(delta: int) -> int:
+    size = 9
+    while size > 5 and ui.width(ui.signed_pct(delta), size, True) > 150:
+        size -= 1
+    return size
+
+
+def reveal_texts(app, code: str, event) -> list:
+    """Everything the answer screen will need for this event, to prepare ahead (no hiccup)."""
+    result = app.content.result(event.id, code)
+    jobs = []
+    for value in set(result.values):
+        main, dark = (ui.value_color(value), ui.value_dark(value)) if value else (ui.GREY, ui.GREY_DARK)
+        for shown in range(0, value + (1 if value >= 0 else -1), 1 if value >= 0 else -1):
+            jobs.append((ui.signed_pct(shown), _number_size(value), main, dark))
+        jobs.append(("medal", ui.medal_kind(value)))
+    return jobs
+
+
+def warm(job) -> None:
+    if job[0] == "medal":
+        ui.medal_sprite(job[1], 66)
+        return
+    label, size, main, dark = job
+    ui.render(label, size, ui.WHITE, True, ui.INK, None, 4, dark, [ui.WHITE, ui.shade(main, 1.6), ui.shade(main, 1.3)])
 
 
 # ----- Final results ------------------------------------------------------------------
@@ -619,9 +706,9 @@ def _podium(surface, app, top3, t) -> None:
         cx, _h, _ = spots[k]
         h = heights.get(s.place, 36)
         grow = ui.ease_out(min(1.0, max(0.0, (t - 0.2 - k * 0.15) / 0.5)))
-        h = max(6, round(h * grow))
-        rect = pygame.Rect(cx - 36, base_y - h, 72, h)
-        top = pygame.Rect(rect.x, rect.y - 8, rect.w, 8)
+        h = max(6, h * grow)
+        rect = pygame.FRect(cx - 36, base_y - h, 72, h)
+        top = pygame.FRect(rect.x, rect.y - 8, rect.w, 8)
         color = (ui.GOLD, ui.GREY, ui.ORANGE)[min(2, s.place - 1)]
         gfx.polygon(surface, ui.INK, [(top.x - 1, top.bottom + 1), (top.x + 8, top.y - 1), (top.right + 9, top.y - 1),
                                       (top.right + 9, rect.bottom - 8), (rect.right, rect.bottom + 1),
@@ -633,7 +720,7 @@ def _podium(surface, app, top3, t) -> None:
         gfx.fill(surface, color, rect)
         gfx.fill(surface, ui.shade(color, 1.15), (rect.x, rect.y, rect.w, 3))
         if grow > 0.95:
-            ui.text(surface, str(s.place), (rect.centerx, rect.y + min(26, h // 2 + 4)), 4, ui.WHITE, "center", True,
+            ui.text(surface, str(s.place), (rect.centerx, rect.y + min(26, h / 2 + 4)), 4, ui.WHITE, "center", True,
                     outline=ui.INK)
             country = app.content.country(s.code)
             jump = 6 * abs(math.sin(t * 5 + k)) if s.place == 1 else 0
@@ -719,7 +806,7 @@ def draw_mode(surface, app) -> None:
         if appear <= 0:
             continue
         sink = 3 if hover and panel.collidepoint(hover) else 0
-        face = panel.move(0, round(60 * (1 - appear)) + sink + round(2 * math.sin(t * 2.5 + k * 1.6)))
+        face = pygame.FRect(panel).move(0, 60 * (1 - appear) + sink + 2.2 * math.sin(t * 2.2 + k * 1.6))
         ui.panel(surface, face, ui.GAIN if not sink else ui.shade(ui.GAIN, 1.15), ui.INK, depth=7 - sink,
                  side=ui.GAIN_DARK, chamfer=4)
         ui.kente(surface, (face.x + 1, face.y + 1, face.w - 2, 7), t * 10 * (1 if k else -1))
@@ -752,13 +839,13 @@ def draw_country(surface, app) -> None:
         jump = 0
         if picked:
             since = t - app.picked_at
-            jump = round(18 * math.sin(min(1.0, since / 0.35) * math.pi))
-        face = card.move(0, round(70 * (1 - appear)) + sink - jump)
+            jump = 18 * math.sin(min(1.0, since / 0.4) * math.pi)
+        face = pygame.FRect(card).move(0, 70 * (1 - appear) + sink - jump)
         fill = ui.GAIN_LIGHT if picked else ui.CREAM
         ui.panel(surface, face, fill, ui.GAIN_DARK if picked else ui.INK, depth=6 - sink,
                  side=ui.GAIN if picked else ui.CREAM_DARK, chamfer=4)
         gfx.rect(surface, country.color, (face.x + 1, face.y + 1, face.w - 2, 12), 0, 7)
-        badge = pygame.Rect(0, 0, 26, 26)
+        badge = pygame.FRect(0, 0, 26, 26)
         badge.center = (face.centerx, face.y + 30)
         ui.panel(surface, badge, ui.INK, None, chamfer=3, shadow=False, light=ui.GREY_DARK, dark=ui.INK)
         ui.text(surface, str(number), badge.center, 2, ui.GOLD_LIGHT, "center", True)
@@ -794,11 +881,12 @@ def draw_sound(surface, app) -> None:
     else:
         ui.draw_icon(surface, "speaker", center, 8)
     for i in range(14):                                  # equaliser bars along the ground
-        h = 6 + round(26 * abs(math.sin(t * (3 + i % 4) + i * 1.7)) * (0.5 + 0.5 * beat))
+        h = 6 + 26 * abs(math.sin(t * (3 + i % 4) + i * 1.7)) * (0.5 + 0.5 * beat)
         x = 22 + i * 13
-        for j in range(0, h, 4):
-            color = ui.GAIN if j < 14 else (ui.GOLD if j < 24 else ui.LOSS)
-            gfx.rect(surface, color, (x, 300 - j, 10, 3), 0, 1.5)
+        color = ui.GAIN if h < 14 else (ui.GOLD if h < 24 else ui.LOSS)
+        gfx.rect(surface, ui.INK, (x - 1, 303 - h - 1, 12, h + 2), 0, 3)
+        gfx.rect(surface, color, (x, 303 - h, 10, h), 0, 2.5)
+        gfx.rect(surface, ui.shade(color, 1.35), (x + 1.5, 303 - h + 1, 2.5, h - 2), 0, 1.2)
     draw_hippo(surface, t, (562, 322))
     shake = (round(3 * math.sin(t * 43)), round(2 * math.sin(t * 57 + 1.3)))
     ui.text(surface, TEXT["sound_title"], (282 + shake[0], 232 + shake[1]), 7, ui.WHITE, "center", True,

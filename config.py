@@ -6,9 +6,9 @@ the game, so keep them, but you can move them around in the sentence.
 """
 
 GAME_TITLE = "Africa Rising"
-ROUNDS = 3               # multiplayer: every team plays this many times
-SINGLE_ROUNDS = 6        # singleplayer: one country plays this many turns
-TIMER_SECONDS = 0        # seconds to answer; 0 = no timer (unlimited time)
+ROUNDS = 8               # multiplayer: every team plays this many times
+SINGLE_ROUNDS = 8        # singleplayer: one country plays this many turns
+TIMER_SECONDS = 40       # seconds to answer; 0 = no timer (unlimited time)
 SHOW_COUNTRY_CARD = True
 FULLSCREEN = True
 DISPLAY_INDEX = 0        # which screen to use if the projector is a second screen

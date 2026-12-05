@@ -141,9 +141,15 @@ def _build(kind: str) -> dict:
         if rng.random() < 0.06:
             _acacia(front, x, ridge[x] + 3 - FRONT_TOP, rng.uniform(1.6, 2.2), p.get("front_tree", p["front"]),
                     p.get("trunk", p["front"]))
+    for _ in range(140):                                  # grass tufts, drawn once
+        x0 = rng.randrange(8, LOOP - 8)
+        h = rng.randint(3, 7)
+        y = ridge[x0] - FRONT_TOP + 1
+        lean = rng.uniform(-1.2, 1.2)
+        gfx.line(front, p["front"], (x0, y), (x0 + lean, y - h), 0.7)
+        gfx.line(front, p["front"], (x0 + 2, y), (x0 + 2 + lean, y - h + 2), 0.7)
     L["front"] = ui.prep(front)
     L["front_ridge"] = ridge
-    L["tufts"] = [(rng.randrange(LOOP), rng.uniform(0, 6.3), rng.randint(3, 7)) for _ in range(90)]
     L["clouds"] = [(_cloud(p["cloud"], p["cloud_dark"], rng, rng.choice((48, 64, 88))),
                     rng.uniform(0, LOOP), rng.randint(18, 130), rng.uniform(3, 8)) for _ in range(6)]
     L["sun"] = _sun_sprite() if kind == "sunset" else _day_sun_sprite()
@@ -163,44 +169,67 @@ def _loop_blit(surface, layer, offset: float, top: float) -> None:
         gfx.blit(surface, layer, (x + LOOP, top))
 
 
-def draw(surface, kind: str, t: float, sun: bool = True) -> None:
-    """Draw the landscape `kind` at time `t` (seconds)."""
+def _base(kind: str, sun: bool, whole: bool = False) -> pygame.Surface:
+    """Sky, sun and far mountains in one opaque picture: one fast blit per frame.
+    `whole` also bakes in the hills (for busy screens where the landscape stands still)."""
+    L = _get(kind)
+    key = ("base", sun, whole)
+    if key not in L:
+        base = L["sky"].copy()
+        if sun and kind == "sunset":
+            glow = gfx.surface((200, 200))
+            for i in range(14):                         # a soft halo
+                gfx.circle(glow, (0xFF, 0xB0, 0x6A, 18), (100, 100), 96 - i * 2.4)
+            gfx.place(base, glow, (420, 176), "center")
+            gfx.place(base, L["sun"], (420, 176), "center")
+        elif sun:
+            gfx.place(base, _day_rays(), (560, 52), "center")
+            gfx.place(base, L["sun"], (560, 52), "center")
+        gfx.blit(base, L["far"], (0, FAR_TOP))
+        if whole:
+            _loop_blit(base, L["mid"], 0, MID_TOP)
+            _loop_blit(base, L["front"], 0, FRONT_TOP)
+        try:
+            base = base.convert()
+        except pygame.error:
+            pass
+        L[key] = base
+    return L[key]
+
+
+def _day_rays() -> pygame.Surface:
+    L = _get("day")
+    if "rays" not in L:
+        L["rays"] = ui.supersample((110, 110), lambda s: ui.rays(s, (55, 55), 50, (0xF8, 0xF2, 0xC8, 255), 0, 10))
+    return L["rays"]
+
+
+def draw(surface, kind: str, t: float, sun: bool = True, parallax: bool = True) -> None:
+    """Draw the landscape `kind` at time `t` (seconds). Without `parallax` the hills
+    stand still (cheaper, for the busy board screen); clouds and animals still move."""
     p = PALETTES[kind]
     L = _get(kind)
-    surface.blit(L["sky"], (0, 0))
-    if sun:
-        if kind == "sunset":
-            glow = 80 + 3 * math.sin(t * 1.6)
-            gfx.circle(surface, (0xFF, 0xA8, 0x66), (420, 176), glow)
-            gfx.place(surface, L["sun"], (420, 176), "center")
-        else:
-            ui.rays(surface, (560, 52), 46, (0xF8, 0xF2, 0xC8), t * 0.15, 10)
-            gfx.place(surface, L["sun"], (560, 52), "center")
+    surface.blit(_base(kind, sun, not parallax), (0, 0))
     for sprite, x0, y, speed in L["clouds"]:
         w = sprite.get_width() / gfx.S
         x = (x0 + t * speed) % (W + w) - w
         gfx.blit(surface, sprite, (x, y))
     _birds(surface, t, p["bird"])
-    gfx.blit(surface, L["far"], (0, FAR_TOP))
+    if not parallax:
+        _animals(surface, t, L["mid_ridge"], 0, p["animal"])
+        return
     _loop_blit(surface, L["mid"], t * 6, MID_TOP)
     _animals(surface, t, L["mid_ridge"], t * 6, p["animal"])
     _loop_blit(surface, L["front"], t * 16, FRONT_TOP)
-    ridge = L["front_ridge"]
-    off = t * 16
-    for x0, phase, h in L["tufts"]:
-        lx = (x0 - off) % LOOP
-        if lx >= W:
-            continue
-        y = ridge[int(x0) % LOOP] + 1
-        sway = 1.5 * math.sin(t * 2.2 + phase)
-        gfx.line(surface, p["front"], (lx, y), (lx + sway, y - h), 0.7)
-        gfx.line(surface, p["front"], (lx + 2, y), (lx + 2 + sway, y - h + 2), 0.7)
 
 
 def _sun_sprite() -> pygame.Surface:
     """A glowing sun with a smooth gradient and Africa in it."""
+    return ui.supersample((136, 136), _draw_sun)
+
+
+def _draw_sun(s) -> None:
     r = 66
-    s = gfx.surface((2 * r + 4, 2 * r + 4))
     c = (r + 2, r + 2)
     steps = 24
     top, bottom = (0xFF, 0xF2, 0xB0), (0xEE, 0x6A, 0x44)
@@ -214,15 +243,14 @@ def _sun_sprite() -> pygame.Surface:
     gfx.polygon(s, land, ui.africa_points(c[0] - 4, c[1] + 4, 1.05))
     gfx.polygon(s, land, [(c[0] - 4 + (lon - 17) * 1.05, c[1] + 4 - (lat - 2) * 1.05) for lon, lat in ui.MADAGASCAR])
     gfx.circle(s, (0xFF, 0xF6, 0xD0), (c[0] - 30, c[1] - 30), 9)
-    return ui.prep(s)
 
 
 def _day_sun_sprite() -> pygame.Surface:
-    s = gfx.surface((44, 44))
-    gfx.circle(s, (0xFF, 0xF6, 0xC0), (22, 22), 20)
-    gfx.circle(s, (0xFF, 0xE0, 0x70), (22, 22), 16)
-    gfx.circle(s, (0xFF, 0xF0, 0xA8), (18, 18), 6)
-    return ui.prep(s)
+    def draw(s):
+        gfx.circle(s, (0xFF, 0xF6, 0xC0), (22, 22), 20)
+        gfx.circle(s, (0xFF, 0xE0, 0x70), (22, 22), 16)
+        gfx.circle(s, (0xFF, 0xF0, 0xA8), (18, 18), 6)
+    return ui.supersample((44, 44), draw)
 
 
 def _birds(surface, t, color) -> None:

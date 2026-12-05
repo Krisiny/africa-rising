@@ -143,19 +143,31 @@ class GameState:
     # ----- Playing --------------------------------------------------------
 
     def shuffle_board(self, rng=None) -> list[str]:
-        """Put the events on the tiles in a new random order (before a roll).
+        """Deal events onto the tiles at random before a roll: only events the
+        team whose turn it is has not had yet (as long as there are enough).
         Returns the old board."""
         self._require("shuffle_board", "roll")
+        rng = rng or random
         old = list(self.board)
-        (rng or random).shuffle(self.board)
+        seen = {r.event_id for r in self.history if r.code == self.current_team}
+        fresh = [e.id for e in self.content.events if e.id not in seen]
+        if len(fresh) >= self.n_tiles:
+            self.board = rng.sample(fresh, self.n_tiles)
+        else:
+            again = [e.id for e in self.content.events if e.id in seen]
+            self.board = fresh + rng.sample(again, self.n_tiles - len(fresh))
+            rng.shuffle(self.board)
         return old
 
     def _place(self, tile: int, event_id: str) -> None:
         """Make sure `event_id` is on `tile` (it swaps places with the event there)."""
-        if event_id not in self.board:
-            raise ValueError(f"There is no event {event_id!r} on the board.")
-        i, j = tile - 1, self.board.index(event_id)
-        self.board[i], self.board[j] = self.board[j], self.board[i]
+        if event_id not in {e.id for e in self.content.events}:
+            raise ValueError(f"There is no event {event_id!r}.")
+        if event_id in self.board:
+            i, j = tile - 1, self.board.index(event_id)
+            self.board[i], self.board[j] = self.board[j], self.board[i]
+        else:
+            self.board[tile - 1] = event_id
 
     def roll(self, value: int) -> list[int]:
         """Move the current team `value` tiles (1 to 6) and open the event there.
@@ -339,7 +351,9 @@ class GameState:
             raise ValueError(f"The saved game breaks the rules: {error}") from error
 
         board = data["board"]
-        if not isinstance(board, list) or sorted(board) != sorted(state.board):
+        ids = {e.id for e in content.events}
+        if (not isinstance(board, list) or len(board) != state.n_tiles or len(set(board)) != len(board)
+                or not all(b in ids for b in board)):
             raise ValueError("The saved game has a board with other events.")
         state.board = list(board)
 

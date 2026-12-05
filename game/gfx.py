@@ -25,9 +25,10 @@ def pt(xy) -> tuple[int, int]:
 
 
 def R(rect) -> pygame.Rect:
-    """Layout rect -> real-pixel rect."""
-    r = pygame.Rect(rect)
-    return pygame.Rect(r.x * S, r.y * S, r.w * S, r.h * S)
+    """Layout rect (may be fractional) -> real-pixel rect."""
+    r = pygame.FRect(rect)
+    x, y = round(r.x * S), round(r.y * S)
+    return pygame.Rect(x, y, round((r.x + r.w) * S) - x, round((r.y + r.h) * S) - y)
 
 
 def L(rect: pygame.Rect) -> pygame.Rect:
@@ -53,8 +54,7 @@ def fill(surf, color, rect=None, special_flags: int = 0) -> None:
     if rect is None:
         surf.fill(color, None, special_flags)
     else:
-        r = pygame.Rect(rect)
-        surf.fill(color, (round(r.x * S), round(r.y * S), round(r.w * S), round(r.h * S)), special_flags)
+        surf.fill(color, R(rect), special_flags)
 
 
 def frect(surf, color, x: float, y: float, w: float, h: float) -> None:

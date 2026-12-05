@@ -79,8 +79,6 @@ class App:
 
         pre_init()
         pygame.init()
-        if WEB and touch_screen():
-            gfx.S = 2             # phones and tablets: a lighter canvas (1280 x 720), still smooth
         self.screen = gfx.surface((ui.W, ui.H), alpha=False) if headless else _open_display(windowed)
         ui.init(ROOT / "assets")
         self.audio = Audio(ROOT / "assets", config.SOUND_ON, config.MUSIC_VOLUME)
@@ -278,6 +276,9 @@ class App:
 
     def open_event(self) -> None:
         event = self.state.current_event
+        self.board_still = None
+        # prepare the answer screen's numbers and coin a little at a time (no hiccup later)
+        self.warm_jobs = screens.reveal_texts(self, self.state.current_team, event) if event else []
         count = len(event.options) if event else 3
         self.order = random.sample(range(count), count)    # the answers in a new random order
         self.timer_left = float(config.TIMER_SECONDS)
@@ -301,9 +302,9 @@ class App:
         self.counted_at = self.scene_time
         delta = self.record.delta
         center = screens.REVEAL_NUMBER
-        if delta > 0:          # coins fly out of the number
-            self.fx.burst(center, 10 + 4 * delta, [ui.GOLD], speed=(140, 260), kind="coin", size=(3, 5),
-                          life=(1.4, 2.2), gravity=1.0)
+        if delta > 0:          # coins fly out of the number (copper, silver or gold)
+            self.fx.burst(center, 10 + 4 * delta, [ui.GOLD], speed=(140, 260), kind=ui.medal_kind(delta),
+                          size=(3, 5), life=(1.4, 2.2), gravity=1.0)
             self.fx.burst(center, 30, [ui.WHITE, ui.GOLD_LIGHT, ui.GAIN_LIGHT], speed=(60, 200), up=False,
                           kind="spark", size=(2, 4), life=(0.4, 0.9), gravity=0.2)
         elif delta < 0:        # the screen shakes and red pieces fall off
@@ -667,6 +668,9 @@ class App:
             self.open_event()
 
     def _update_event(self, dt) -> None:
+        jobs = getattr(self, "warm_jobs", None)
+        if jobs and self.scene_time > 0.6:
+            screens.warm(jobs.pop())
         if self.paused or self.timer_left <= 0:
             return
         before = self.timer_left
@@ -778,10 +782,16 @@ class App:
         """The same loop for the web version: the browser draws the next frame
         when we pause with asyncio.sleep(0), so time is measured, not ticked."""
         last = time.perf_counter()
+        frames, work, since = 0, 0.0, last
         while self.running:
             now = time.perf_counter()
             self.frame(now - last)
             last = now
+            frames += 1
+            work += time.perf_counter() - now
+            if now - since >= 2.0:          # a hidden frame-rate note in the page (for testing)
+                _note_speed(frames / (now - since), 1000 * work / frames)
+                frames, work, since = 0, 0.0, now
             await asyncio.sleep(0)
 
     def _crash(self) -> None:
@@ -814,6 +824,14 @@ def _open_display(windowed: bool) -> pygame.Surface:
     if not fullscreen:
         _fit_window(index)
     return screen
+
+
+def _note_speed(fps: float, ms: float) -> None:
+    try:
+        import platform
+        platform.window.arSpeed = f"{fps:.0f} fps, {ms:.1f} ms per frame"
+    except Exception:
+        pass
 
 
 def _display_index() -> int:
