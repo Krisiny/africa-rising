@@ -941,9 +941,9 @@ def draw_sound(surface, app) -> None:
     scenery.draw(surface, "sunset", app.clock, sun=False)
     center = (W // 2, 112)
     beat = abs(math.sin(math.pi * t / 0.6))
-    for k in range(3):                                   # sound waves going out
-        phase = (t * 0.9 + k / 3) % 1.0
-        r = round(70 + 60 * phase)
+    for k in range(2):                                   # sound waves going out
+        phase = (t * 0.9 + k / 2) % 1.0
+        r = 70 + 60 * phase
         if phase < 0.85:
             gfx.circle(surface, ui.GOLD_LIGHT if k % 2 else ui.WHITE, center, r, 1.5)
     gfx.place(surface, _speaker_disc(), center, "center")
