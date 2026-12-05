@@ -204,7 +204,7 @@ def _day_rays() -> pygame.Surface:
     return L["rays"]
 
 
-def draw(surface, kind: str, t: float, sun: bool = True, parallax: bool = True) -> None:
+def draw(surface, kind: str, t: float, sun: bool = True, parallax: bool = False) -> None:
     """Draw the landscape `kind` at time `t` (seconds). Without `parallax` the hills
     stand still (cheaper, for the busy board screen); clouds and animals still move."""
     p = PALETTES[kind]
@@ -272,11 +272,22 @@ def _animals(surface, t, ridge, offset, color) -> None:
         if x > W + 30:
             continue
         y = ridge[int(world) % LOOP] + 3
-        walk = t * 4 * math.pi + start
-        if kind == "giraffe":
-            _giraffe(surface, x, y, size, walk, color)
-        else:
-            _elephant(surface, x, y, size, walk, color)
+        frame = int((t * 2 + start / 7) * 8) % 8               # 8 ready-made walking poses
+        gfx.place(surface, _animal_sprite(kind, size, frame, color), (x, y + 1), "midbottom")
+
+
+_animal_cache: dict = {}
+
+
+def _animal_sprite(kind: str, size: float, frame: int, color):
+    key = (kind, size, frame, color, gfx.S)
+    if key not in _animal_cache:
+        w, h = (40 * size, 46 * size) if kind == "giraffe" else (40 * size, 28 * size)
+        walk = frame / 8 * 2 * math.pi
+        draw = (lambda s: _giraffe(s, w / 2, h - 1, size, walk, color)) if kind == "giraffe" else \
+            (lambda s: _elephant(s, w / 2, h - 1, size, walk, color))
+        _animal_cache[key] = ui.supersample((w, h), draw)
+    return _animal_cache[key]
 
 
 def _giraffe(s, x, y, k, walk, c) -> None:

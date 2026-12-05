@@ -79,6 +79,8 @@ class App:
 
         pre_init()
         pygame.init()
+        if WEB and touch_screen():
+            gfx.S = 2             # phones and tablets: 1280 x 720 (looks the same on a small screen, runs faster)
         self.screen = gfx.surface((ui.W, ui.H), alpha=False) if headless else _open_display(windowed)
         ui.init(ROOT / "assets")
         self.audio = Audio(ROOT / "assets", config.SOUND_ON, config.MUSIC_VOLUME)

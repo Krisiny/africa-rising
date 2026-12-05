@@ -255,19 +255,14 @@ def draw_crash(surface, app) -> None:
 # ----- Board ---------------------------------------------------------------------
 
 def draw_board_scene(surface, app, still: bool = False) -> None:
-    """The savanna, the 3D board with pawns and die, the scoreboard and the turn banner."""
+    """The savanna, the 3D board with pawns and die, the scoreboard and the turn banner.
+
+    Everything that stands still is combined into one picture (rebuilt only when
+    something on it changes), so each frame is one fast copy plus the moving parts."""
     state = app.state
     t = 0.0 if still else app.scene_time
     clock = 0.0 if still else app.clock
-    scenery.draw(surface, "day", clock, parallax=False)
     layout = app.layout
-
-    # top bar: logo and round
-    ui.text(surface, config.GAME_TITLE, (8, 6), 2, ui.GOLD, bold=True, outline=ui.INK, depth=2,
-            depth_color=ui.GOLD_DARK)
-    ui.ribbon(surface, (300, 18), TEXT["round"].format(round=state.display_round, rounds=state.rounds),
-              ui.PLUM, 2, ui.GOLD_LIGHT)
-
     mover = app.mover if app.scene in ("rolling", "moving") else None
     current = app.turn_team()
     positions = dict(state.positions)
@@ -278,20 +273,42 @@ def draw_board_scene(surface, app, still: bool = False) -> None:
     press = {}
     if app.scene == "moving" and mover:
         press = board.landing_press(layout, mover, app.scene_time, ui.secs(app.HOP))
-
     events = [state.event_at(i) for i in range(1, state.n_tiles + 1)]
+    leaders = [s.code for s in state.ranking() if s.place == 1] if state.history else []
+    flash = app.record.code if app.scene == "score" and app.record else None
     flipping = (not still and app.flip is not None and app.clock < app.flip[1] + 1.4)
-    if still or flipping or press or landed:
-        board.draw_platform(surface, layout)
-        _draw_tray(surface, layout)
-        board.draw_tiles(surface, layout, app.content, highlight, landed, clock, press, t, events,
-                         app.flip if flipping else None, app.clock)
+
+    def background(surf):
+        scenery.draw(surf, "day", 0.0, parallax=False)
+        ui.text(surf, config.GAME_TITLE, (8, 6), 2, ui.GOLD, bold=True, outline=ui.INK, depth=2,
+                depth_color=ui.GOLD_DARK)
+        ui.ribbon(surf, (300, 18), TEXT["round"].format(round=state.display_round, rounds=state.rounds),
+                  ui.PLUM, 2, ui.GOLD_LIGHT)
+        board.draw_scoreboard(surf, app.content, app.shown_scores, leaders, current)
+        country = app.content.country(current)
+        ui.ribbon(surf, (board.BOARD_CENTER[0], 306), TEXT["turn"].format(name=country.name), country.color,
+                  2, ui.WHITE, min_w=160)
+
+    def tiles(surf, live: bool):
+        board.draw_platform(surf, layout)
+        _draw_tray(surf, layout)
+        board.draw_tiles(surf, layout, app.content, highlight, landed if live else None, clock,
+                         press if live else None, t, events, app.flip if (live and flipping) else None, app.clock)
+
+    scores = tuple(round(app.shown_scores[c]) for c in state.codes)
+    bg_key = (state.display_round, current, scores, tuple(leaders))
+    if still:
+        background(surface)
+        tiles(surface, True)
+    elif flipping or press or landed:
+        surface.blit(_comp(app, "board_bg", bg_key, background), (0, 0))
+        tiles(surface, True)
     else:
-        def static(layer):
-            board.draw_platform(layer, layout)
-            _draw_tray(layer, layout)
-            board.draw_tiles(layer, layout, app.content, highlight, None, 0.0, None, 0.0, events)
-        _layer(surface, app, "board", (tuple(state.board), highlight), _board_area(layout), static)
+        def full(surf):
+            surf.blit(_comp(app, "board_bg", bg_key, background), (0, 0))
+            tiles(surf, False)
+        surface.blit(_comp(app, "board_full", (bg_key, tuple(state.board), highlight), full), (0, 0))
+
     hidden = mover["code"] if mover and app.scene == "moving" else None
     board.draw_tokens(surface, layout, app.content, positions, hidden,
                       current if app.scene in ("turn", "score") else None, clock)
@@ -303,23 +320,23 @@ def draw_board_scene(surface, app, still: bool = False) -> None:
         board.draw_label(surface, layout, landed, state.event_at(landed), t)
     if not still:
         app.fx.draw(surface)
-
-    leaders = [s.code for s in state.ranking() if s.place == 1] if state.history else []
-    flash = app.record.code if app.scene == "score" and app.record else None
-    if still or flash:
-        board.draw_scoreboard(surface, app.content, app.shown_scores, leaders, current, clock, flash, t)
-    else:
-        scores = tuple(round(app.shown_scores[c]) for c in state.codes)
-        _layer(surface, app, "scores", (scores, tuple(leaders), current), board.SCOREBOARD.inflate(16, 60),
-               lambda layer: board.draw_scoreboard(layer, app.content, app.shown_scores, leaders, current))
     if flash:
+        board.draw_scoreboard(surface, app.content, app.shown_scores, leaders, current, clock, flash, t)
         _score_popup(surface, app, t)
-
-    country = app.content.country(current)
-    ui.ribbon(surface, (board.BOARD_CENTER[0], 306), TEXT["turn"].format(name=country.name), country.color,
-              2, ui.WHITE, min_w=160)
     if app.scene == "turn" and not still:
         ui.prompt(surface, _say(app, "space_to_roll"), (board.BOARD_CENTER[0], 338), t)
+
+
+def _comp(app, name: str, key, draw):
+    """An opaque full-screen picture, redrawn only when `key` changes."""
+    comps = app.__dict__.setdefault("comps", {})
+    held = comps.get(name)
+    if held is None or held[0] != (key, gfx.S):
+        surf = held[1] if held is not None and held[1].get_size() == (gfx.p(W), gfx.p(H)) else \
+            gfx.surface((W, H), alpha=False)
+        draw(surf)
+        comps[name] = held = ((key, gfx.S), surf)
+    return held[1]
 
 
 def _board_area(layout) -> pygame.Rect:
@@ -416,8 +433,22 @@ def _board_backdrop(surface, app) -> None:
 
 
 def draw_event(surface, app) -> None:
-    _board_backdrop(surface, app)
     t = app.scene_time
+    if t > 1.0:                                  # everything has arrived: one picture + the moving bits
+        key = (id(app.backdrop), app.state.current_event.id, tuple(app.order), app.show_card, app.touch)
+        surface.blit(_comp(app, "event", key, lambda surf: _draw_event_card(surf, app, 10.0, hover=False)), (0, 0))
+        hover = _hover(app)
+        for button in app.buttons:
+            if hover is not None and button.hit(hover):
+                button.draw(surface, True)
+        if config.TIMER_SECONDS > 0:
+            _draw_timer(surface, app, CARD)
+        return
+    _draw_event_card(surface, app, t)
+
+
+def _draw_event_card(surface, app, t: float, hover: bool = True) -> None:
+    _board_backdrop(surface, app)
     state = app.state
     code = state.current_team
     country = app.content.country(code)
@@ -432,7 +463,7 @@ def draw_event(surface, app) -> None:
     ui.pawn(surface, (card.x + 16, head.bottom - 2), country.color, 1, shadow=False)
     ui.text(surface, TEXT["turn"].format(name=country.name), (card.x + 28, head.centery), 2, ui.WHITE,
             "midleft", True, shadow=ui.shade(country.color, 0.45))
-    if config.TIMER_SECONDS > 0:
+    if config.TIMER_SECONDS > 0 and t < 5:
         _draw_timer(surface, app, card)
 
     x, width = card.x + 14, card.w - 28
@@ -447,7 +478,7 @@ def draw_event(surface, app) -> None:
     lines = len(ui.wrap(event.description, 2, width))
     ui.paragraph(surface, event.description, (x, y + 44), 2, ui.INK, width)
     top = CARD.y + 21 + 12 + 44 + lines * ui.line_h(2) + 4
-    _draw_options_and_card(surface, app, event, country, x, width, top, slide, t)
+    _draw_options_and_card(surface, app, event, country, x, width, top, slide, t, hover)
 
 
 def _draw_timer(surface, app, card) -> None:
@@ -476,7 +507,7 @@ def _draw_timer(surface, app, card) -> None:
 
 
 def _draw_options_and_card(surface, app, event, country, x: float, width: float, top: float,
-                           slide: float, t: float) -> None:
+                           slide: float, t: float, use_hover: bool = True) -> None:
     """The three option buttons and, below them, the country card. `top` is where
     the buttons end up; `slide` moves everything while the card slides in."""
     gap = 10
@@ -484,7 +515,7 @@ def _draw_options_and_card(surface, app, event, country, x: float, width: float,
     bw = (round(width) - 2 * gap) // 3
     options = _in_order(app, event.options)
     bh = max(ui.Button.height_for(o, bw) for o in options)
-    hover = _hover(app)
+    hover = _hover(app) if use_hover else None
     app.buttons = []
     for i, option in enumerate(options):
         button = ui.Button(pygame.Rect(x + i * (bw + gap), round(top), bw, bh), i + 1, option)   # final place (taps)
@@ -543,6 +574,17 @@ def _reveal_backdrop(surface, app, main) -> None:
 
 def draw_reveal(surface, app) -> None:
     t = app.scene_time
+    if t > 1.6 and app.counted and t - app.counted_at > 0.6:
+        key = (id(app.record), app.touch)
+        surface.blit(_comp(app, "reveal", key, lambda surf: _draw_reveal(surf, app, 20.0, moving=False)), (0, 0))
+        _draw_reveal(surface, app, t, still=False)
+        return
+    _draw_reveal(surface, app, t)
+
+
+def _draw_reveal(surface, app, t: float, moving: bool = True, still: bool = True) -> None:
+    """still=False draws only the moving parts (coin, number, stars, prompt) on top of the
+    finished picture; moving=False draws only the parts that stand still."""
     record = app.record
     country = app.content.country(record.code)
     event = app.content.event_by_id(record.event_id)
@@ -551,33 +593,25 @@ def draw_reveal(surface, app) -> None:
     main, dark = ui.value_color(delta), ui.value_dark(delta)
     if delta == 0:
         main, dark = ui.GREY, ui.GREY_DARK
-    _reveal_backdrop(surface, app, main)
     cx, cy = REVEAL_NUMBER
+    if not still:
+        _reveal_moving(surface, app, t, delta, main, dark, record)
+        return
+    _reveal_backdrop(surface, app, main)
 
     # the coin: copper (+1), silver (+2) or gold (+3 and more) flips in;
     # a loss leaves only a dark outline where the coin should be
-    kind = ui.medal_kind(delta)
-    spin = 1 - ui.ease_out(min(1.0, t / 0.55)) if kind in ui.METALS else 0.0
-    if kind in ui.METALS or t > 0.05:
-        ui.medal(surface, (cx, cy + 4), 66, kind, t, spin)
-    app.fx.draw(surface)
+    if moving:
+        _reveal_moving(surface, app, t, delta, main, dark, record, prompt=False)
 
     ui.ribbon(surface, (W // 2, 18), TEXT["chose"].format(name=country.name, option=event.options[record.choice]),
               country.color, 2, ui.WHITE)
 
-    # the big number: pops in, then counts up
-    label = ui.signed_pct(app.count_value())
-    pop = 0.5 + 0.5 * ui.ease_back(min(1.0, t / 0.35))
-    ui.text(surface, label, (cx + 1, cy - 2), _number_size(delta), ui.WHITE, "center", True, outline=ui.INK,
-            depth=4, depth_color=dark, gradient=[ui.WHITE, ui.shade(main, 1.6), ui.shade(main, 1.3)], scale=pop)
-
     if app.counted:
         since = t - app.counted_at
         if record.best:
-            k = ui.ease_back(min(1.0, since / 0.35))
+            k = ui.ease_back(min(1.0, since / 0.35)) if moving else 1.0
             ui.ribbon(surface, (cx, 210 - 20 * (1 - k)), TEXT["best_move"], ui.GOLD, 3, ui.INK)
-            for side in (-1, 1):
-                ui.draw_icon(surface, "star", (cx + side * (112 + 4 * math.sin(t * 5)), 208), 2)
         else:
             names = TEXT["options_join"].join(event.options[i] for i in result.best_indices)
             line = TEXT["best_for"].format(name=country.name, options=names, value=ui.signed_pct(result.best_value))
@@ -616,7 +650,27 @@ def draw_reveal(surface, app) -> None:
         box.y += 10 * (1 - k)
         ui.panel(surface, box, ui.CREAM, ui.INK, depth=3, radius=8)
         ui.paragraph(surface, result.reason, (box.x + 10, box.y + 7), 2, ui.INK, box.w - 20, max_lines=2, gap=20)
-    ui.prompt(surface, _say(app, "space_continue"), (W // 2, 345), t)
+    if moving:
+        ui.prompt(surface, _say(app, "space_continue"), (W // 2, 345), t)
+
+
+def _reveal_moving(surface, app, t, delta, main, dark, record, prompt: bool = True) -> None:
+    """The coin, the number, the stars and the prompt (they keep moving)."""
+    cx, cy = REVEAL_NUMBER
+    kind = ui.medal_kind(delta)
+    spin = 1 - ui.ease_out(min(1.0, t / 0.55)) if kind in ui.METALS else 0.0
+    if kind in ui.METALS or t > 0.05:
+        ui.medal(surface, (cx, cy + 4), 66, kind, t, spin)
+    app.fx.draw(surface)
+    label = ui.signed_pct(app.count_value())
+    pop = 0.5 + 0.5 * ui.ease_back(min(1.0, t / 0.35))
+    ui.text(surface, label, (cx + 1, cy - 2), _number_size(delta), ui.WHITE, "center", True, outline=ui.INK,
+            depth=4, depth_color=dark, gradient=[ui.WHITE, ui.shade(main, 1.6), ui.shade(main, 1.3)], scale=pop)
+    if app.counted and record.best:
+        for side in (-1, 1):
+            ui.draw_icon(surface, "star", (cx + side * (112 + 4 * math.sin(t * 5)), 208), 2)
+    if prompt:
+        ui.prompt(surface, _say(app, "space_continue"), (W // 2, 345), t)
 
 
 def _number_size(delta: int) -> int:
@@ -884,9 +938,8 @@ def draw_sound(surface, app) -> None:
         h = 6 + 26 * abs(math.sin(t * (3 + i % 4) + i * 1.7)) * (0.5 + 0.5 * beat)
         x = 22 + i * 13
         color = ui.GAIN if h < 14 else (ui.GOLD if h < 24 else ui.LOSS)
-        gfx.rect(surface, ui.INK, (x - 1, 303 - h - 1, 12, h + 2), 0, 3)
-        gfx.rect(surface, color, (x, 303 - h, 10, h), 0, 2.5)
-        gfx.rect(surface, ui.shade(color, 1.35), (x + 1.5, 303 - h + 1, 2.5, h - 2), 0, 1.2)
+        gfx.frect(surface, color, x, 303 - h + 5, 10, h - 5)
+        gfx.circle(surface, color, (x + 5, 303 - h + 5), 5)
     draw_hippo(surface, t, (562, 322))
     shake = (round(3 * math.sin(t * 43)), round(2 * math.sin(t * 57 + 1.3)))
     ui.text(surface, TEXT["sound_title"], (282 + shake[0], 232 + shake[1]), 7, ui.WHITE, "center", True,

@@ -297,56 +297,76 @@ def _blob(s, color, rect, line=HIPPO_LINE) -> None:
 def draw_hippo(surface, t: float, feet=(537, 320)) -> None:
     """A hippo with headphones, nodding its head from side to side to the beat."""
     gx, gy = feet
-    bounce = _f(3 * abs(math.sin(math.pi * t / BEAT)))
+    bounce = 3 * abs(math.sin(math.pi * t / BEAT))
     cx, cy = gx, gy - 47 - bounce
 
     _ell(surface, SHADOW, _rect(gx, gy, 100, 8))
-    for side in (-1, 1):
-        _blob(surface, HIPPO, _rect(cx + side * 27, gy - 15, 30, 37))
-        for k in (-1, 0, 1):
-            _ell(surface, HIPPO_LIGHT, _rect(cx + side * 27 + k * 7, gy - 3, 6, 4))
-    _blob(surface, HIPPO, _rect(cx, cy, 100, 83))
-    _ell(surface, HIPPO_DARK, _rect(cx + 8, cy + 8, 84, 66))
-    _ell(surface, HIPPO, _rect(cx - 2, cy - 3, 92, 72))
-    _ell(surface, HIPPO_LIGHT, _rect(cx, cy + 10, 63, 53))
-
-    head = _hippo_head_surface()
+    gfx.place(surface, _hippo_body(), (cx, cy), "center")
     tilt = 20 * math.sin(2 * math.pi * t / (2 * BEAT))
-    turned = pygame.transform.rotozoom(head, tilt, 1)
-    gfx.place(surface, turned, (cx, cy - 32), "center")
+    gfx.place(surface, _hippo_head_turned(tilt), (cx, cy - 32), "center")
     _music_notes(surface, t, (cx + 50, cy - 87))
+
+
+_hippo_parts: dict = {}
+
+
+def _hippo_body() -> pygame.Surface:
+    """Body and legs, drawn once (the whole thing bounces together)."""
+    key = ("body", gfx.S)
+    if key not in _hippo_parts:
+        def draw(s):
+            cx, cy = 60, 50
+            for side in (-1, 1):
+                _blob(s, HIPPO, _rect(cx + side * 27, cy + 32, 30, 37))
+                for k in (-1, 0, 1):
+                    _ell(s, HIPPO_LIGHT, _rect(cx + side * 27 + k * 7, cy + 44, 6, 4))
+            _blob(s, HIPPO, _rect(cx, cy, 100, 83))
+            _ell(s, HIPPO_DARK, _rect(cx + 8, cy + 8, 84, 66))
+            _ell(s, HIPPO, _rect(cx - 2, cy - 3, 92, 72))
+            _ell(s, HIPPO_LIGHT, _rect(cx, cy + 10, 63, 53))
+        _hippo_parts[key] = ui.supersample((120, 100), draw)
+    return _hippo_parts[key]
+
+
+def _hippo_head_turned(tilt: float) -> pygame.Surface:
+    """The head turned by `tilt` degrees (made in 2-degree steps and kept)."""
+    step = round(tilt / 2) * 2
+    key = ("head", step, gfx.S)
+    if key not in _hippo_parts:
+        _hippo_parts[key] = pygame.transform.rotozoom(_hippo_head_surface(), step, 1)
+    return _hippo_parts[key]
 
 
 def _hippo_head_surface() -> pygame.Surface:
     global _hippo_head
     if _hippo_head is not None:
         return _hippo_head
-    s = gfx.surface((188, 188))
-    cx, cy = 94, 94 - 40
-    for side in (-1, 1):
-        ear = _rect(cx + side * 28, cy - 32, 15, 20)
-        _blob(s, HIPPO, ear)
-        _ell(s, BLUSH, ear.inflate(-7, -8))
-    _blob(s, HIPPO, _rect(cx, cy - 7, 77, 60))
-    snout = _rect(cx, cy + 23, 93, 57)
-    _blob(s, HIPPO_LIGHT, snout)
-    for side in (-1, 1):
-        _ell(s, HIPPO_LINE, _rect(cx + side * 17, cy + 12, 9, 6))
-        _ell(s, BLUSH, _rect(cx + side * 35, cy + 28, 15, 9))
-        _arc(s, DARK, _rect(cx + side * 17, cy - 15, 15, 11), math.radians(20), math.radians(160), 2)
-    _arc(s, HIPPO_LINE, _rect(cx, cy + 25, 57, 30), math.radians(200), math.radians(340), 2)
-    for side in (-1, 1):
-        gfx.rect(s, HIPPO_LINE, (cx + side * 7 - 4, cy + 38, 8, 9), 0, 2)
-        gfx.rect(s, (255, 255, 255), (cx + side * 7 - 3, cy + 39, 6, 7), 0, 1.5)
-    _arc(s, PHONES_DARK, _rect(cx, cy - 3, 97, 90), math.radians(10), math.radians(170), 5)
-    for side in (-1, 1):
-        cup = _rect(cx + side * 47, cy - 2, 21, 37)
-        _box(s, PHONES_DARK, cup.inflate(2, 2), 9)
-        _box(s, PHONES, cup, 8)
-        _box(s, PHONES_DARK, cup.inflate(-10, -17), 3)
-        gfx.line(s, ui.shade(PHONES, 1.4), (cup.cx - cup.w / 2 + 3, cup.cy - cup.h / 2 + 5),
-                 (cup.cx - cup.w / 2 + 3, cup.cy + cup.h / 2 - 7), 1)
-    _hippo_head = ui.prep(s)
+    def draw(s):
+        cx, cy = 94, 94 - 40
+        for side in (-1, 1):
+            ear = _rect(cx + side * 28, cy - 32, 15, 20)
+            _blob(s, HIPPO, ear)
+            _ell(s, BLUSH, ear.inflate(-7, -8))
+        _blob(s, HIPPO, _rect(cx, cy - 7, 77, 60))
+        snout = _rect(cx, cy + 23, 93, 57)
+        _blob(s, HIPPO_LIGHT, snout)
+        for side in (-1, 1):
+            _ell(s, HIPPO_LINE, _rect(cx + side * 17, cy + 12, 9, 6))
+            _ell(s, BLUSH, _rect(cx + side * 35, cy + 28, 15, 9))
+            _arc(s, DARK, _rect(cx + side * 17, cy - 15, 15, 11), math.radians(20), math.radians(160), 2)
+        _arc(s, HIPPO_LINE, _rect(cx, cy + 25, 57, 30), math.radians(200), math.radians(340), 2)
+        for side in (-1, 1):
+            gfx.rect(s, HIPPO_LINE, (cx + side * 7 - 4, cy + 38, 8, 9), 0, 2)
+            gfx.rect(s, (255, 255, 255), (cx + side * 7 - 3, cy + 39, 6, 7), 0, 1.5)
+        _arc(s, PHONES_DARK, _rect(cx, cy - 3, 97, 90), math.radians(10), math.radians(170), 5)
+        for side in (-1, 1):
+            cup = _rect(cx + side * 47, cy - 2, 21, 37)
+            _box(s, PHONES_DARK, cup.inflate(2, 2), 9)
+            _box(s, PHONES, cup, 8)
+            _box(s, PHONES_DARK, cup.inflate(-10, -17), 3)
+            gfx.line(s, ui.shade(PHONES, 1.4), (cup.cx - cup.w / 2 + 3, cup.cy - cup.h / 2 + 5),
+                     (cup.cx - cup.w / 2 + 3, cup.cy + cup.h / 2 - 7), 1)
+    _hippo_head = ui.supersample((188, 188), draw)
     return _hippo_head
 
 
