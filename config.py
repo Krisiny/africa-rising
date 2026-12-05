@@ -88,8 +88,8 @@ TEXT = {
     # Credits after the final results: (photo in assets/images/, text under it)
     # one list per row, from top to bottom
     "credits": [
-        [("andrej.jpg", "The CEO")],
-        [("manager.jpg", "The Manager"), ("kristof.jpg", "The Programmer")],
+        [("andrej.jpg", "The CEO"), ("manager.jpg", "The Manager")],
+        [("kristof.jpg", "The Programmer")],
     ],
 
     # Touch screens: these replace the keyboard texts once the screen is tapped

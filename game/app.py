@@ -15,6 +15,7 @@ import os
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 os.environ.setdefault("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2")
+os.environ.setdefault("SDL_RENDER_SCALE_QUALITY", "nearest")   # scale the pixel art up sharp
 
 import asyncio
 import json
@@ -28,7 +29,7 @@ import pygame
 
 import config
 from config import TEXT
-from game import screens, ui
+from game import board, screens, ui
 from game.audio import Audio, pre_init
 from game.board import BoardLayout
 from game.content import ContentError, load_content
@@ -52,6 +53,7 @@ COUNT_UP = 0.8            # reveal number
 SCORE_ANIM = 0.7          # scoreboard number
 SCORE_HOLD = 0.3          # short pause before the next team
 MAX_DT = 0.25             # a very slow frame never jumps the game ahead more than this
+TRANSITION = 0.4          # the pixel wipe between two screens
 
 GAME_SCENES = ("turn", "rolling", "moving", "landed", "event", "reveal", "score")
 BOARD_SCENES = ("turn", "rolling", "moving", "landed", "score")
@@ -64,6 +66,9 @@ TAP_TO_CONTINUE = ("title", "howto", "sound", "turn", "rolling", "moving", "land
 
 
 class App:
+    HOP = HOP
+    TUMBLE = TUMBLE
+
     def __init__(self, windowed: bool, headless: bool = False,
                  content_path=None, save_path=None, log_path=None):
         default_content = ROOT / ("content.json" if WEB else config.CONTENT_FILE)
@@ -117,6 +122,13 @@ class App:
         self.score_from = 0.0
         self.confetti = ui.Confetti([])
         self.backdrop = None
+        self.clock = 0.0                  # seconds since the start (for the moving landscape)
+        self.fx = ui.Particles()          # dust, sparks and coins
+        self.counted_at = 0.0
+        self.shake = 0.0                  # the screen shakes for a moment after a big loss
+        self.canvas = pygame.Surface((ui.W, ui.H))
+        self.trans_from = None            # the old screen during the pixel wipe
+        self.trans_t = 0.0
 
         try:
             self.content = self.all_content = load_content(self.content_path)
@@ -133,6 +145,12 @@ class App:
     # ----- Small helpers ------------------------------------------------------------
 
     def set_scene(self, name: str) -> None:
+        old = self.scene
+        if old and name != old and not (old in BOARD_SCENES and name in BOARD_SCENES) \
+                and not getattr(self, "headless", False):
+            self.trans_from = self.canvas.copy()          # wipe from the last picture to the new screen
+            self.trans_t = 0.0
+            self.fx.clear()
         self.scene = name
         self.scene_time = 0.0
         self.backdrop = None          # redrawn once for the new screen (see screens._backdrop)
@@ -200,7 +218,7 @@ class App:
         a = self.layout.hop_point(before)
         b = self.layout.hop_point(m["path"][index])
         x = a[0] + (b[0] - a[0]) * frac
-        y = a[1] + (b[1] - a[1]) * frac - 60 * (4 * frac * (1 - frac))
+        y = a[1] + (b[1] - a[1]) * frac - board.HOP_HEIGHT * (4 * frac * (1 - frac))
         return x, y
 
     def count_value(self) -> int:
@@ -271,8 +289,22 @@ class App:
 
     def finish_count(self) -> None:
         self.counted = True
+        self.counted_at = self.scene_time
+        delta = self.record.delta
+        center = screens.REVEAL_NUMBER
+        if delta > 0:          # coins fly out of the number
+            self.fx.burst(center, 10 + 4 * delta, [ui.GOLD], speed=(140, 260), kind="coin", size=(3, 5),
+                          life=(1.4, 2.2), gravity=1.0)
+            self.fx.burst(center, 30, [ui.WHITE, ui.GOLD_LIGHT, ui.GAIN_LIGHT], speed=(60, 200), up=False,
+                          kind="spark", size=(2, 4), life=(0.4, 0.9), gravity=0.2)
+        elif delta < 0:        # the screen shakes and red pieces fall off
+            self.shake = 0.45
+            self.fx.burst(center, 24, [ui.LOSS, ui.LOSS_DARK, ui.INK], speed=(60, 160), up=False,
+                          kind="square", size=(2, 4), life=(0.8, 1.4), gravity=1.2)
         if self.record.best:
             self.audio.play("best")
+            self.fx.burst((center[0], 206), 26, [ui.GOLD, ui.GOLD_LIGHT, ui.WHITE], speed=(80, 200),
+                          kind="spark", size=(2, 4), life=(0.5, 1.0), gravity=0.4)
 
     def go_score(self) -> None:
         self.score_from = self.shown_scores[self.record.code]
@@ -304,7 +336,7 @@ class App:
         if self.single() and self.state.scores[self.state.codes[0]] <= 0:
             self.audio.play("bad")            # no party for a loss
         else:
-            self.confetti.burst((ui.W // 2, 260))
+            self.confetti.burst((ui.W // 2, 90))
             self.audio.play("win")
         self.set_scene("final")
 
@@ -525,6 +557,9 @@ class App:
             self.picked_at = self.scene_time
             self.backdrop = None              # redraw with the chosen card lit up
             self.audio.play("select")
+            card = screens.country_cards(len(codes))[number - 1]
+            self.fx.burst(card.center, 40, [ui.GOLD, ui.GOLD_LIGHT, ui.WHITE, ui.GAIN_LIGHT], speed=(60, 180),
+                          up=False, kind="spark", size=(2, 4), life=(0.4, 0.9), gravity=0.3)
 
     def _key_sound(self, key) -> None:
         if key in CONTINUE_KEYS:
@@ -577,6 +612,10 @@ class App:
 
     def update(self, dt: float) -> None:
         self.scene_time += dt
+        self.clock += dt
+        self.trans_t += dt
+        self.shake = max(0.0, self.shake - dt)
+        self.fx.update(dt)
         self.lock = max(0.0, self.lock - dt)
         self.toast_left = max(0.0, self.toast_left - dt)
         self.esc_left = max(0.0, self.esc_left - dt)
@@ -592,6 +631,9 @@ class App:
     def _update_rolling(self, dt) -> None:
         if self.scene_time >= ui.secs(TUMBLE):
             self.die_face = self.state.last_roll
+            x, y = self.layout.middle
+            self.fx.burst((x, y), 14, [ui.CREAM, ui.CREAM_DARK, ui.WHITE], speed=(30, 80), kind="square",
+                          size=(1, 2), life=(0.3, 0.6), gravity=0.3)
             self.set_scene("moving")
         elif int(self.scene_time / 0.08) != int((self.scene_time - dt) / 0.08):
             self.die_face = random.choice([f for f in range(1, 7) if f != self.die_face])
@@ -601,8 +643,14 @@ class App:
         if hops > self.mover["steps"] and self.mover["steps"] < len(self.mover["path"]):
             self.mover["steps"] = min(hops, len(self.mover["path"]))
             self.audio.play("step")
+            x, y = self.layout.hop_point(self.mover["path"][self.mover["steps"] - 1])
+            self.fx.burst((x, y), 8, [ui.CREAM, ui.CREAM_DARK], speed=(20, 60), kind="square", size=(1, 2),
+                          life=(0.25, 0.5), gravity=0.2)
         if self.scene_time >= len(self.mover["path"]) * ui.secs(HOP):
             self.set_scene("landed")
+            x, y = self.layout.point(self.state.tile)
+            self.fx.burst((x, y), 30, [ui.GAIN_LIGHT, ui.GOLD_LIGHT, ui.WHITE], speed=(60, 170), kind="spark",
+                          size=(2, 3), life=(0.5, 1.0), gravity=0.5)
 
     def _update_landed(self, dt) -> None:
         if self.scene_time >= ui.secs(LAND_HOLD):
@@ -647,22 +695,42 @@ class App:
         if self.menu_open and self.menu_backdrop is not None:
             surface.blit(self.menu_backdrop, (0, 0))      # the game stays still behind the menu
         else:
-            surface.fill(ui.PAPER)
-            if self.scene in BOARD_SCENES:
-                screens.draw_board_scene(surface, self)
-            else:
-                draw = getattr(screens, f"draw_{self.scene}", None)
-                if draw is not None:
-                    draw(surface, self)
+            self._draw_scene(surface)
             if self.menu_open:
                 # The menu just opened: darken the game behind it once and keep that
                 # picture, so phones don't redraw everything 60 times a second (that
                 # made the sound crackle in the browser).
-                ui.card(surface, surface.get_rect(), (*ui.INK, 150), None, 0, 0)
+                ui.darken(surface, surface.get_rect(), 130)
                 self.menu_backdrop = surface.copy()
         screens.draw_overlays(surface, self)
         if self.upright:
             screens.draw_rotate(surface, self)
+
+    def _draw_scene(self, surface) -> None:
+        """The current screen (into self.canvas), with the screen shake and the pixel wipe."""
+        canvas = self.canvas
+        canvas.fill(ui.INK)
+        if self.scene in BOARD_SCENES:
+            screens.draw_board_scene(canvas, self)
+        else:
+            draw = getattr(screens, f"draw_{self.scene}", None)
+            if draw is not None:
+                draw(canvas, self)
+        if self.shake > 0:
+            amount = max(1, round(self.shake * 8))
+            surface.fill(ui.INK)
+            surface.blit(canvas, (random.randint(-amount, amount), random.randint(-amount, amount)))
+        else:
+            surface.blit(canvas, (0, 0))
+        if self.trans_from is not None:
+            t = self.trans_t / TRANSITION
+            if t >= 1:
+                self.trans_from = None
+            elif t < 0.5:
+                surface.blit(self.trans_from, (0, 0))
+                _wipe(surface, t / 0.5)
+            else:
+                _wipe(surface, (1 - t) / 0.5)
 
     # ----- Main loop --------------------------------------------------------------------
 
@@ -712,7 +780,7 @@ class App:
 
 
 def _open_display(windowed: bool) -> pygame.Surface:
-    """1920 x 1080 canvas, scaled to the screen (letterboxed if needed)."""
+    """640 x 360 pixel canvas, scaled up sharp to the screen (letterboxed if needed)."""
     if WEB:      # the web page scales the canvas to the browser window itself
         pygame.display.set_caption(config.GAME_TITLE)
         return pygame.display.set_mode((ui.W, ui.H))
@@ -729,6 +797,21 @@ def _open_display(windowed: bool) -> pygame.Surface:
     return screen
 
 
+def _wipe(surface, cover: float) -> None:
+    """Dark diamonds that grow over the screen from left to right (cover 0..1)."""
+    cell = 24
+    for gx in range(0, ui.W + cell, cell):
+        k = min(1.0, max(0.0, cover * 1.6 - gx / ui.W * 0.6))
+        if k <= 0:
+            continue
+        if k >= 1:
+            surface.fill(ui.INK, (gx - cell // 2, 0, cell, ui.H))
+            continue
+        r = k * cell
+        for gy in range(0, ui.H + cell, cell):
+            pygame.draw.polygon(surface, ui.INK, [(gx, gy - r), (gx + r, gy), (gx, gy + r), (gx - r, gy)])
+
+
 def _display_index() -> int:
     """config.DISPLAY_INDEX, or 0 if that screen isn't connected."""
     try:
@@ -740,15 +823,14 @@ def _display_index() -> int:
 
 
 def _fit_window(index: int) -> None:
-    """Shrink the window (keeping 16:9) if it doesn't fit on the desktop."""
+    """Make the window as big as fits on the desktop, a whole number of times the
+    canvas (so every pixel of the pixel art stays the same size)."""
     try:
         desk_w, desk_h = pygame.display.get_desktop_sizes()[index]
-        scale = min(1.0, desk_w * 0.9 / ui.W, desk_h * 0.85 / ui.H)
-        if scale < 1.0:
-            window = pygame.Window.from_display_module()
-            window.minimum_size = (480, 270)   # SCALED starts with the full canvas as minimum
-            window.size = (int(ui.W * scale), int(ui.H * scale))
-            window.position = pygame.WINDOWPOS_CENTERED
+        times = max(1, int(min(desk_w * 0.92 / ui.W, desk_h * 0.86 / ui.H)))
+        window = pygame.Window.from_display_module()
+        window.size = (ui.W * times, ui.H * times)
+        window.position = pygame.WINDOWPOS_CENTERED
     except Exception:
         pass
 

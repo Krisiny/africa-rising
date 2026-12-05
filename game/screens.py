@@ -1,5 +1,4 @@
-"""Drawing for every screen: resume, title, how to play, board, event card,
-reveal, final results, content error and the overlays.
+"""Drawing for every screen, in pixel art on the 640 x 360 canvas.
 
 These functions only draw. What happens on a key press lives in app.py.
 Each function gets the App, reads what it needs and draws on `surface`.
@@ -13,35 +12,13 @@ import pygame
 
 import config
 from config import TEXT
-from game import ui
-from game.board import LANDED_FILL, draw_board, draw_scoreboard
+from game import board, scenery, ui
 from game.mascot import draw_hippo, draw_lion
 from game.webstore import WEB
 
-CARD = pygame.Rect(80, 50, 1760, 890)        # event card (the photo shows below it)
-BOARD_SHADE = 100                             # how much the board photo is darkened
-REVEAL = pygame.Rect(160, 60, 1600, 960)     # reveal card
-
-
-def _name(app, code: str) -> str:
-    return app.content.country(code).name
-
-
-def _country_line(surface, app, code: str, pos, size=42, style="text", label=None) -> pygame.Rect:
-    """Team disc, optional flag and the country name (or `label`) in one line."""
-    country = app.content.country(code)
-    x, cy = pos
-    ui.disc(surface, (x + 30, cy), 30, country.color, country.code)
-    x += 76
-    flag = ui.flag(code, 36)
-    if flag is not None:
-        surface.blit(flag, flag.get_rect(midleft=(x, cy)))
-        x += flag.get_width() + 12
-    return ui.text(surface, label or country.name, style, size, ui.INK, (x, cy), "midleft")
-
-
-def _prompt(surface, s: str, y: int = 1000) -> pygame.Rect:
-    return ui.text(surface, s, "text", 38, ui.INK, (ui.W // 2, y), "center")
+W, H = ui.W, ui.H
+CARD = pygame.Rect(36, 18, 568, 324)          # the question card
+REVEAL = pygame.Rect(20, 34, 600, 298)        # the answer screen
 
 
 def _say(app, key: str) -> str:
@@ -51,37 +28,47 @@ def _say(app, key: str) -> str:
     return TEXT[key]
 
 
+def _hover(app):
+    """Mouse position for hover effects (not on touch screens)."""
+    if app.touch or app.headless:
+        return None
+    try:
+        return pygame.mouse.get_pos()
+    except pygame.error:
+        return None
+
+
 # ----- Where things can be tapped (also used for drawing) ---------------------------------
 
-MENU_BUTTON = ((1866, 54), 42)                 # centre and radius of the round menu button
+MENU_BUTTON = ((622, 18), 13)                  # centre and radius of the menu button
 
 
 def menu_button_hit(pos) -> bool:
     (x, y), r = MENU_BUTTON
-    return (pos[0] - x) ** 2 + (pos[1] - y) ** 2 <= (r + 12) ** 2
+    return (pos[0] - x) ** 2 + (pos[1] - y) ** 2 <= (r + 6) ** 2
 
 
 def mode_panels() -> list[pygame.Rect]:
     panels = []
     for i in range(2):
-        panel = pygame.Rect(0, 0, 640, 360)
-        panel.center = (ui.W // 2 + (380 if i else -380), 470)
+        panel = pygame.Rect(0, 0, 230, 160)
+        panel.center = (W // 2 + (130 if i else -130), 168)
         panels.append(panel)
     return panels
 
 
 def country_cards(count: int) -> list[pygame.Rect]:
-    gap = 30
-    width = min(330, (1800 - gap * (count - 1)) // count)
-    x = (ui.W - width * count - gap * (count - 1)) // 2
-    return [pygame.Rect(x + i * (width + gap), 250, width, 560) for i in range(count)]
+    gap = 10
+    width = min(110, (612 - gap * (count - 1)) // count)
+    x = (W - width * count - gap * (count - 1)) // 2
+    return [pygame.Rect(x + i * (width + gap), 92, width, 186) for i in range(count)]
 
 
 def resume_buttons() -> list[pygame.Rect]:
     buttons = []
     for i in range(2):
-        button = pygame.Rect(0, 0, 440, 110)
-        button.center = (ui.W // 2 + (270 if i else -270), 740)
+        button = pygame.Rect(0, 0, 150, 34)
+        button.center = (W // 2 + (90 if i else -90), 232)
         buttons.append(button)
     return buttons
 
@@ -95,290 +82,348 @@ def menu_items(app) -> list[tuple[str, str, bool, pygame.Rect]]:
         ("end", TEXT["menu_end_confirm"] if app.end_armed > 0 else TEXT["menu_end"], app.in_game()),
         ("close", TEXT["menu_close"], True),
     ]
-    top = ui.H // 2 - len(items) * 55 + 50
+    top = 92
     result = []
     for i, (action, label, usable) in enumerate(items):
-        rect = pygame.Rect(0, 0, 680, 92)
-        rect.center = (ui.W // 2, top + i * 110)
+        rect = pygame.Rect(0, 0, 250, 32)
+        rect.center = (W // 2, top + i * 42)
         result.append((action, label, usable, rect))
     return result
+
+
+# ----- Shared pieces ---------------------------------------------------------------------
+
+def _title_text(surface, s: str, center, size: int, t: float = 0.0, wave: float = 0.0,
+                colors=None, depth: int = 4, drop: float = 1.0) -> pygame.Rect:
+    """Big 3D gold letters; `wave` makes them bob one after another, `drop` (0..1)
+    lets them fall in with a bounce."""
+    colors = colors or [ui.GOLD_LIGHT, ui.GOLD, ui.ORANGE]
+    total = ui.width(s, size, True)
+    x = round(center[0] - total / 2)
+    rect = None
+    for i, ch in enumerate(s):
+        w = ui.width(ch, size, True) + size
+        if ch != " ":
+            k = ui.bounce(min(1.0, max(0.0, (drop * 1.6 - i * 0.05))))
+            dy = -140 * (1 - k) + wave * math.sin(t * 3 + i * 0.55)
+            r = ui.text(surface, ch, (x, center[1] + dy), size, colors[0], "midleft", True,
+                        outline=ui.INK, depth=depth, depth_color=ui.GOLD_DARK if colors[0] == ui.GOLD_LIGHT
+                        else ui.shade(colors[-1], 0.55), gradient=colors)
+            rect = r if rect is None else rect.union(r)
+        x += w
+    return rect or pygame.Rect(center, (0, 0))
+
+
+def _country_line(surface, app, code: str, pos, size: int = 2, label: str | None = None, color=ui.INK) -> pygame.Rect:
+    """Pawn plus country name (or `label`) in one line; pos is the left middle."""
+    country = app.content.country(code)
+    x, cy = pos
+    ui.pawn(surface, (x + 6, cy + 8), country.color, 1, shadow=False)
+    return ui.text(surface, label or country.name, (x + 16, cy), size, color, "midleft", True)
+
+
+def _cached(surface, app, draw_static) -> None:
+    """Draw the parts of a screen that don't move only once, then reuse them."""
+    if app.backdrop is None:
+        app.backdrop = pygame.Surface((W, H))
+        draw_static(app.backdrop, app)
+    surface.blit(app.backdrop, (0, 0))
 
 
 # ----- Simple screens ---------------------------------------------------------------
 
 def draw_resume(surface, app) -> None:
-    ui.text(surface, TEXT["resume_found"], "bold", 46, ui.INK, (ui.W // 2, 430), "center")
-    ui.text(surface, _say(app, "resume_prompt"), "text", 46, ui.INK, (ui.W // 2, 520), "center")
+    scenery.draw(surface, "sunset", app.scene_time)
+    box = pygame.Rect(0, 0, 420, 150)
+    box.center = (W // 2, 190)
+    ui.panel(surface, box, ui.CREAM, depth=4)
+    ui.kente(surface, (box.x + 1, box.y + 1, box.w - 2, 7), app.scene_time * 10)
+    ui.text(surface, TEXT["resume_found"], (W // 2, box.y + 30), 3, ui.INK, "center", True)
+    ui.text(surface, _say(app, "resume_prompt"), (W // 2, box.y + 60), 2, ui.INK, "center")
+    hover = _hover(app)
     for rect, label, main in zip(resume_buttons(), (TEXT["resume_button"], TEXT["new_game_button"]), (True, False)):
-        ui.card(surface, rect, ui.GAIN if main else ui.PAPER, ui.INK, 4, rect.h // 2)
-        ui.text(surface, label, "bold", 46, ui.WHITE if main else ui.INK, rect.center, "center")
+        sink = 2 if hover and rect.collidepoint(hover) else 0
+        face = rect.move(0, sink)
+        ui.panel(surface, face, ui.GAIN if main else ui.CREAM, depth=4 - sink,
+                 side=ui.GAIN_DARK if main else ui.CREAM_DARK)
+        ui.text(surface, label, face.center, 2, ui.WHITE if main else ui.INK, "center", True,
+                shadow=ui.GAIN_DARK if main else None)
+    _logo_small(surface, (W // 2, 50), app.scene_time)
 
 
-def _photo(surface, name: str, shade: int = 0) -> bool:
-    """Full-screen background photo (assets/backgrounds/{name}.jpg) with an optional dark tint.
-
-    Returns False (and leaves the plain paper background) if the photo is missing.
-    """
-    photo = ui.background(name, shade)
-    if photo is None:
-        return False
-    surface.blit(photo, (0, 0))
-    return True
-
-
-def _pulsing_button(surface, label: str, center, t: float, on_photo: bool) -> None:
-    """A rounded button with a label that fades out and back in every half second."""
-    color = ui.WHITE if on_photo else ui.INK
-    text_surf = ui.render(label, "bold", 40, color)
-    box = text_surf.get_rect().inflate(90, 34)
-    button = pygame.Surface(box.size, pygame.SRCALPHA)
-    shape = button.get_rect()
-    if on_photo:
-        pygame.draw.rect(button, (*ui.INK, 200), shape, border_radius=box.h // 2)
-    pygame.draw.rect(button, color, shape, 3, border_radius=box.h // 2)
-    button.blit(text_surf, text_surf.get_rect(center=shape.center))
-    button.set_alpha(ui.pulse(t))
-    surface.blit(button, button.get_rect(center=(round(center[0]), round(center[1]))))
-
-
-def _cached(surface, app, draw_static) -> None:
-    """Draw the parts of a screen that don't move only once, then reuse them.
-
-    Full-screen photos with see-through layers are slow to draw in the browser,
-    so they are drawn into app.backdrop when the screen opens.
-    """
-    if app.backdrop is None:
-        app.backdrop = pygame.Surface((ui.W, ui.H))
-        app.backdrop.fill(ui.PAPER)
-        draw_static(app.backdrop, app)
-    surface.blit(app.backdrop, (0, 0))
+def _logo_small(surface, center, t) -> None:
+    _title_text(surface, config.GAME_TITLE, center, 4, t, wave=1.5, depth=3)
 
 
 def draw_title(surface, app) -> None:
-    _cached(surface, app, _title_static)
-    on_photo = ui.background("title") is not None
-    _pulsing_button(surface, _say(app, "press_start"), (ui.W // 2, 900), app.scene_time, on_photo)
-
-
-def _title_static(surface, app) -> None:
-    on_photo = _photo(surface, "title", shade=70)
-    color = ui.WHITE if on_photo else ui.INK
-    ui.text(surface, config.GAME_TITLE, "display", 140, color, (ui.W // 2, 420), "center")
-    ui.text(surface, TEXT["subtitle"], "text", 46, color, (ui.W // 2, 540), "center")
+    t = app.scene_time
+    scenery.draw(surface, "sunset", t)
+    _title_text(surface, "AFRICA", (190, 92), 8, t, wave=3, depth=6, drop=t)
+    _title_text(surface, "RISING", (190, 168), 8, t, wave=3, depth=6, drop=max(0.0, t - 0.25))
+    if t > 0.9:
+        k = ui.ease_back(min(1.0, (t - 0.9) / 0.4))
+        half = (ui.width(TEXT["subtitle"], 2, True) + 28) // 2 + 14
+        ui.ribbon(surface, (max(190, half), 228 + 30 * (1 - k)), TEXT["subtitle"], ui.LOSS)
+    if t > 1.3:
+        ui.prompt(surface, _say(app, "press_start"), (W // 2, 326), t)
 
 
 def draw_howto(surface, app) -> None:
     _cached(surface, app, _howto_static)
-    on_photo = ui.background("howto") is not None
-    _pulsing_button(surface, _say(app, "how_continue"), (ui.W // 2, 900 if on_photo else 1000),
-                    app.scene_time, on_photo)
+    t = app.scene_time
+    for i, code in enumerate(app.content.codes):           # the team pawns bounce
+        x, y = _team_spot(i)
+        ui.pawn(surface, (x, y), app.content.country(code).color, 1,
+                lift=3 * abs(math.sin(t * 4 + i * 0.8)))
+    ui.prompt(surface, _say(app, "how_continue"), (W // 2, 334), t)
+
+
+def _team_spot(i: int) -> tuple[int, int]:
+    col, row = i % 3, i // 3
+    return (78 + col * 180, 266 + row * 24)
 
 
 def _howto_static(surface, app) -> None:
-    if _photo(surface, "howto"):      # the text sits on a see-through paper card so it stays readable
-        ui.card(surface, pygame.Rect(110, 40, 1700, 745), (*ui.PAPER, 225), ui.INK, 3, 18)
-    x = 160
-    ui.text(surface, TEXT["how_title"], "display", 72, ui.INK, (x, 80))
+    scenery.draw(surface, "sunset", 0.0)
+    box = pygame.Rect(40, 18, 560, 290)
+    ui.panel(surface, box, ui.CREAM, depth=4)
+    ui.kente(surface, (box.x + 1, box.y + 1, box.w - 2, 8))
+    ui.text(surface, TEXT["how_title"], (box.centerx, box.y + 30), 4, ui.GOLD, "center", True,
+            outline=ui.INK, depth=3, depth_color=ui.GOLD_DARK)
     steps = [TEXT["how_step_1"],
              TEXT["how_step_2"].format(seconds=config.TIMER_SECONDS) if config.TIMER_SECONDS > 0
              else TEXT["how_step_2_no_timer"],
              TEXT["how_step_3"].format(rounds=config.ROUNDS)]
-    y = 220
-    for number, step in enumerate(steps, start=1):
-        badge = pygame.Rect(x, y, 62, 62)
-        pygame.draw.rect(surface, ui.INK, badge, border_radius=8)
-        ui.text(surface, str(number), "bold", 46, ui.PAPER, (badge.centerx, badge.centery + 1), "center")
-        rect = ui.paragraph(surface, step, "text", 46, ui.INK, (x + 90, y + 4), 1500)
-        y = max(rect.bottom, badge.bottom) + 40
-    ui.text(surface, TEXT["how_teams"], "bold", 42, ui.INK, (x, y + 20))
-    y += 110
+    y = box.y + 56
+    for number, (step, icon) in enumerate(zip(steps, ("die", "card", "chart")), start=1):
+        badge = pygame.Rect(box.x + 18, y, 22, 22)
+        ui.panel(surface, badge, ui.INK, None, chamfer=2, shadow=False, light=ui.GREY_DARK, dark=ui.INK)
+        ui.text(surface, str(number), badge.center, 2, ui.GOLD_LIGHT, "center", True)
+        ui.draw_icon(surface, icon, (box.x + 58, y + 11), 2)
+        r = ui.paragraph(surface, step, (box.x + 80, y + 3), 2, ui.INK, box.w - 100)
+        y = max(r.bottom, badge.bottom) + 12
+    ui.text(surface, TEXT["how_teams"], (box.x + 18, 222), 2, ui.GOLD_DARK, bold=True)
     for i, code in enumerate(app.content.codes):
-        col, row = i % 3, i // 3
-        _country_line(surface, app, code, (x + col * 540, y + row * 80))
+        x, y = _team_spot(i)
+        ui.text(surface, app.content.country(code).name, (x + 10, y - 8), 2, ui.INK, "midleft", True)
 
 
 def draw_error(surface, app) -> None:
-    x, width = 120, 1680
-    ui.text(surface, TEXT["error_title"], "display", 72, ui.INK, (x, 60))
-    y = 180
-    limit = 860
+    surface.fill(ui.CREAM)
+    ui.kente(surface, (0, 0, W, 8))
+    x, width = 16, W - 32
+    ui.text(surface, TEXT["error_title"], (x, 16), 2, ui.LOSS, bold=True)
+    y = 40
     shown = 0
     for number, problem in enumerate(app.problems, start=1):
         where = problem.where() or "content.xlsx"
         body = f"{problem.message} Fix: {problem.fix}"
-        lines = ui.wrap(body, "text", 32, width - 60, 90)
-        needed = 42 + len(lines) * 38 + 14
-        if y + needed > limit:
+        lines = ui.wrap(body, 1, width - 20)
+        needed = 12 + len(lines) * 11 + 4
+        if y + needed > 318:
             break
-        ui.text(surface, f"{number}. {where}", "bold", 32, ui.INK, (x, y))
+        ui.text(surface, f"{number}. {where}", (x, y), 1, ui.INK, bold=True)
         for i, line in enumerate(lines):
-            ui.text(surface, line, "text", 32, ui.INK, (x + 60, y + 42 + i * 38))
+            ui.text(surface, line, (x + 14, y + 12 + i * 11), 1, ui.INK)
         y += needed
         shown += 1
     if shown < len(app.problems):
-        ui.text(surface, TEXT["error_more"].format(count=len(app.problems) - shown), "bold", 32, ui.LOSS, (x, y))
-    ui.text(surface, TEXT["error_fix_hint"], "text", 38, ui.INK, (x, 940))
-    ui.text(surface, TEXT["error_quit"], "bold", 38, ui.INK, (x, 995))
+        ui.text(surface, TEXT["error_more"].format(count=len(app.problems) - shown), (x, y), 1, ui.LOSS, bold=True)
+    ui.text(surface, TEXT["error_fix_hint"], (x, 326), 1, ui.INK)
+    ui.text(surface, TEXT["error_quit"], (x, 340), 1, ui.INK, bold=True)
 
 
 def draw_closed(surface, app) -> None:
     """Web version only: shown after Esc twice, because a web page can't close its tab."""
-    ui.text(surface, TEXT["closed_title"], "display", 72, ui.INK, (ui.W // 2, 440), "center")
-    ui.text(surface, TEXT["closed_body"], "text", 46, ui.INK, (ui.W // 2, 540), "center")
-    _prompt(surface, _say(app, "closed_resume"), 900)
+    scenery.draw(surface, "sunset", app.scene_time)
+    box = pygame.Rect(0, 0, 440, 120)
+    box.center = (W // 2, 170)
+    ui.panel(surface, box, ui.CREAM, depth=4)
+    ui.text(surface, TEXT["closed_title"], (W // 2, box.y + 36), 4, ui.INK, "center", True)
+    ui.text(surface, TEXT["closed_body"], (W // 2, box.y + 84), 2, ui.INK, "center")
+    ui.prompt(surface, _say(app, "closed_resume"), (W // 2, 320), app.scene_time)
 
 
 def draw_crash(surface, app) -> None:
-    ui.text(surface, TEXT["crash_title"], "display", 72, ui.INK, (ui.W // 2, 440), "center")
-    ui.text(surface, TEXT["crash_body"], "text", 38, ui.INK, (ui.W // 2, 540), "center")
-    _prompt(surface, TEXT["error_quit"], 900)
+    surface.fill(ui.CREAM)
+    ui.text(surface, TEXT["crash_title"], (W // 2, 150), 4, ui.INK, "center", True)
+    ui.text(surface, TEXT["crash_body"], (W // 2, 190), 2, ui.INK, "center")
+    ui.text(surface, TEXT["error_quit"], (W // 2, 300), 2, ui.INK, "center", True)
 
 
 # ----- Board ---------------------------------------------------------------------
 
-def draw_board_scene(surface, app) -> None:
-    """Header, board, tokens, middle of the board and scoreboard (on a photo if there is one)."""
+def draw_board_scene(surface, app, still: bool = False) -> None:
+    """The savanna, the 3D board with pawns and die, the scoreboard and the turn banner."""
     state = app.state
-    on_photo = _photo(surface, "board", shade=BOARD_SHADE)
-    head = ui.WHITE if on_photo else ui.INK
-    ui.text(surface, config.GAME_TITLE, "display", 56, head, (60, 56), "midleft")
-    ui.text(surface, TEXT["round"].format(round=state.display_round, rounds=state.rounds),
-            "bold", 42, head, (ui.W // 2, 56), "center")
-    if on_photo:      # paper behind the Start marker and the middle, so they stay readable
-        ui.card(surface, app.layout.start.inflate(14, 0), ui.PAPER, ui.INK, 3, 12)
-        ui.card(surface, app.layout.center, ui.PAPER, ui.INK, 3, 12)
+    t = 0.0 if still else app.scene_time
+    clock = 0.0 if still else app.clock
+    scenery.draw(surface, "day", clock)
+    layout = app.layout
+
+    # top bar: logo and round
+    ui.text(surface, config.GAME_TITLE, (8, 6), 2, ui.GOLD, bold=True, outline=ui.INK, depth=2,
+            depth_color=ui.GOLD_DARK)
+    ui.ribbon(surface, (300, 18), TEXT["round"].format(round=state.display_round, rounds=state.rounds),
+              ui.PLUM, 2, ui.GOLD_LIGHT)
 
     mover = app.mover if app.scene in ("rolling", "moving") else None
     current = app.turn_team()
     positions = dict(state.positions)
     if app.scene == "rolling":
-        positions[mover["code"]] = mover["start"]     # stays put while the die rolls
+        positions[mover["code"]] = mover["start"]
     highlight = None if app.scene in ("rolling", "moving", "landed") else (state.positions.get(current) or None)
     landed = state.tile if app.scene == "landed" else None
-    draw_board(surface, app.layout, app.content, positions, highlight,
-               hidden=mover["code"] if mover and app.scene == "moving" else None, landed=landed)
+    press = {}
+    if app.scene == "moving" and mover:
+        press = board.landing_press(layout, mover, app.scene_time, ui.secs(app.HOP))
+
+    board.draw_platform(surface, layout)
+    _draw_tray(surface, layout)
+    board.draw_tiles(surface, layout, app.content, highlight, landed, clock, press, t)
+    hidden = mover["code"] if mover and app.scene == "moving" else None
+    board.draw_tokens(surface, layout, app.content, positions, hidden,
+                      current if app.scene in ("turn", "score") else None, clock)
     if mover and app.scene == "moving":
-        country = app.content.country(mover["code"])
-        ui.disc(surface, app.hop_position(), 34, country.color, country.code)
+        board.draw_hopper(surface, layout, mover, app.content.country(mover["code"]).color,
+                          app.scene_time, ui.secs(app.HOP))
+    _draw_die(surface, app, t)
+    if landed:
+        board.draw_label(surface, layout, landed, app.content.event_at_tile(landed), t)
+    if not still:
+        app.fx.draw(surface)
 
-    _draw_middle(surface, app, current)
     leaders = [s.code for s in state.ranking() if s.place == 1] if state.history else []
-    draw_scoreboard(surface, app.content, app.shown_scores, leaders, current)
+    flash = app.record.code if app.scene == "score" and app.record else None
+    board.draw_scoreboard(surface, app.content, app.shown_scores, leaders, current, clock, flash, t)
+    if flash:
+        _score_popup(surface, app, t)
+
+    country = app.content.country(current)
+    ui.ribbon(surface, (board.BOARD_CENTER[0], 306), TEXT["turn"].format(name=country.name), country.color,
+              2, ui.WHITE, min_w=160)
+    if app.scene == "turn" and not still:
+        ui.prompt(surface, _say(app, "space_to_roll"), (board.BOARD_CENTER[0], 338), t)
 
 
-def _draw_middle(surface, app, code: str) -> None:
-    box = app.layout.center
-    cx = box.centerx
-    if app.scene in ("rolling", "moving", "landed"):
-        face = app.die_face
+def _draw_tray(surface, layout) -> None:
+    """A green felt tray in the middle of the board, where the die rolls."""
+    x, y = layout.middle
+    board._block(surface, x, y, (0x3E, 0x7A, 0x44), (0x2A, 0x58, 0x30), (0x1E, 0x44, 0x26),
+                 a=board.A - 8, b=board.B - 4, d=4)
+
+
+def _draw_die(surface, app, t: float) -> None:
+    x, y = app.layout.middle
+    state = app.state
+    value = state.last_roll or 1
+    seed = len(state.history)
+    size = 9
+    if app.scene == "rolling":
+        k = min(1.0, t / ui.secs(app.TUMBLE))
+        angles = board.die_angles(value, 1 - ui.ease_out(k), seed)
+        height = 30 * abs(math.sin(math.pi * 2.5 * k)) * (1 - k) ** 1.2
     else:
-        face = app.state.last_roll or 1
-    # die and team disc side by side, then "{name}'s turn" (two lines if needed)
-    country = app.content.country(code)
-    ui.die(surface, (cx - 60, box.y + 62), 100, face)
-    ui.disc(surface, (cx + 60, box.y + 62), 40, country.color, country.code)
-    label = TEXT["turn"].format(name=country.name)
-    width = box.w - 20
-    size = 46
-    lines = ui.wrap(label, "bold", size, width)
-    y = box.y + 128
-    for line in lines[:2]:
-        ui.text(surface, line, "bold", size, ui.INK, (cx, y), "midtop")
-        y += 50
-    if app.scene == "turn":       # fades out and in, like the other "press space" prompts
-        ui.text(surface, _say(app, "space_to_roll"), "bold", 38, ui.INK, (cx, box.bottom - 10), "midbottom",
-                alpha=ui.pulse(app.scene_time))
+        angles = board.die_angles(value, 0, seed)
+        height = 0
+    shadow_w = max(8, round(20 - height / 3))
+    pygame.draw.ellipse(surface, (0x1E, 0x3A, 0x22), (round(x - shadow_w / 2), round(y + 1), shadow_w, 6))
+    board.draw_die(surface, (x, y - 12 - height), size, angles)
+
+
+def _score_popup(surface, app, t: float) -> None:
+    """The points rise out of the scoreboard row."""
+    record = app.record
+    codes = [c.code for c in app.content.countries]
+    i = codes.index(record.code)
+    n = len(codes)
+    row_h = min(46, (board.SCOREBOARD.h - 34) // max(1, n))
+    y = board.SCOREBOARD.y + 32 + i * row_h + 10 - 26 * ui.ease_out(t / 0.9)
+    ui.text(surface, ui.signed_pct(record.delta), (board.SCOREBOARD.x - 10, y), 3,
+            ui.value_color(record.delta), "midright", True, outline=ui.INK,
+            alpha=255 if t < 0.6 else max(0, 255 - int((t - 0.6) * 900)))
 
 
 # ----- Event card ------------------------------------------------------------------
 
-def _backdrop(surface, app, photo: str, card: pygame.Rect, banknote: bool = False) -> None:
-    """Background photo (or the washed-out board without one) plus the card on top.
-
-    Nothing behind the card's text changes while it is open, so this is drawn
-    once per screen and reused (this keeps the web version smooth).
-    """
+def _board_backdrop(surface, app) -> None:
+    """The board, frozen and darkened, behind the question and the answer."""
     if app.backdrop is None:
-        app.backdrop = pygame.Surface((ui.W, ui.H))
-        app.backdrop.fill(ui.PAPER)
-        if not _photo(app.backdrop, photo):
-            draw_board_scene(app.backdrop, app)
-            ui.card(app.backdrop, app.backdrop.get_rect(), (*ui.PAPER, 215), None, 0, 0)
-        if banknote:
-            ui.card(app.backdrop, card, (*ui.PAPER, 240), None)
-            ui.banknote_border(app.backdrop, card.inflate(-24, -24))
-        else:
-            ui.card(app.backdrop, card, (*ui.PAPER, 240))
+        app.backdrop = pygame.Surface((W, H))
+        draw_board_scene(app.backdrop, app, still=True)
+        ui.darken(app.backdrop, app.backdrop.get_rect(), 120)
     surface.blit(app.backdrop, (0, 0))
 
 
 def draw_event(surface, app) -> None:
-    _backdrop(surface, app, "event", CARD)
+    _board_backdrop(surface, app)
+    t = app.scene_time
     state = app.state
     code = state.current_team
     country = app.content.country(code)
     event = state.current_event
-    x, width = CARD.x + 50, CARD.w - 100
+    slide = round((1 - ui.ease_back(min(1.0, t / 0.45))) * 300)
+    card = CARD.move(0, slide)
 
-    # header: team name in its color (and the seconds left, if there is a timer)
-    hx = x
-    flag = ui.flag(code, 40)
-    if flag is not None:
-        surface.blit(flag, flag.get_rect(midleft=(hx, CARD.y + 58)))
-        hx += flag.get_width() + 14
-    ui.text(surface, TEXT["turn"].format(name=country.name), "bold", 46, country.color,
-            (hx, CARD.y + 58), "midleft")
+    ui.panel(surface, card, ui.CREAM, depth=5)
+    head = pygame.Rect(card.x + 1, card.y + 1, card.w - 2, 20)
+    surface.fill(country.color, head)
+    ui.kente(surface, (card.x + 1, head.bottom, card.w - 2, 5), t * 12)
+    ui.pawn(surface, (card.x + 16, head.bottom - 2), country.color, 1, shadow=False)
+    ui.text(surface, TEXT["turn"].format(name=country.name), (card.x + 28, head.centery), 2, ui.WHITE,
+            "midleft", True, shadow=ui.shade(country.color, 0.45))
     if config.TIMER_SECONDS > 0:
-        _draw_timer(surface, app, x, width)
+        _draw_timer(surface, app, card)
 
-    # event title with its good/bad arrow, then the description
-    y = CARD.y + (160 if config.TIMER_SECONDS > 0 else 120)
+    x, width = card.x + 14, card.w - 28
+    y = head.bottom + 12
+    name = ui.event_icon(event)
+    ui.draw_icon(surface, name, (x + 11, y + 11), 2 if name not in ("up", "down") else 2)
     good = event.kind == "good"
-    ui.arrow(surface, (x + 26, y + 44), 54, good, ui.GAIN if good else ui.LOSS)
-    ui.text(surface, event.title, "display", 72, ui.INK, (x + 70, y))
-    rect = ui.paragraph(surface, event.description, "text", 38, ui.INK, (x, y + 104), width)
-    _draw_options_and_card(surface, app, event, country, x, width, rect.bottom)
+    tsize = 4 if ui.width(event.title, 4, True) < width - 60 else 3
+    title = ui.text(surface, event.title, (x + 28, y + (0 if tsize == 4 else 3)), tsize, ui.INK, bold=True,
+                    shadow=ui.CREAM_DARK)
+    ui.draw_icon(surface, "up" if good else "down", (title.right + 10, title.centery - 1), 2)
+    rect = ui.paragraph(surface, event.description, (x, y + 36), 2, ui.INK, width)
+    _draw_options_and_card(surface, app, event, country, x, width, rect.bottom + 8, slide, t)
 
 
-def _draw_timer(surface, app, x: int, width: int) -> None:
-    """Seconds left at the top right and the timer bar (only when TIMER_SECONDS > 0)."""
+def _draw_timer(surface, app, card) -> None:
     seconds = max(0, math.ceil(app.timer_left - 1e-6))
     last = app.timer_left <= 5
-    if app.timer_left <= 0:
-        ui.text(surface, TEXT["times_up"], "bold", 46, ui.LOSS, (CARD.right - 50, CARD.y + 58), "midright")
-    else:
-        num = ui.text(surface, TEXT["seconds_left"].format(seconds=seconds), "display", 56,
-                      ui.LOSS if last else ui.INK, (CARD.right - 50, CARD.y + 58), "midright")
-        if app.paused:
-            ui.text(surface, TEXT["paused"], "bold", 38, ui.INK, (num.left - 30, CARD.y + 58), "midright")
-
-    # timer bar
-    track = pygame.Rect(x, CARD.y + 106, width, 24)
-    pygame.draw.rect(surface, ui.LINE, track, border_radius=12)
-    share = max(0.0, min(1.0, app.timer_left / max(1, config.TIMER_SECONDS)))
-    if share > 0:
-        fill = pygame.Rect(track.x, track.y, max(24, round(track.w * share)), track.h)
-        pygame.draw.rect(surface, ui.LOSS if last else ui.INK, fill, border_radius=12)
+    label = TEXT["times_up"] if app.timer_left <= 0 else TEXT["seconds_left"].format(seconds=seconds)
+    ui.text(surface, label, (card.right - 10, card.y + 11), 2, ui.WHITE if not last else ui.GOLD_LIGHT,
+            "midright", True, outline=ui.INK)
 
 
-def _draw_options_and_card(surface, app, event, country, x: int, width: int, top: int) -> None:
+def _draw_options_and_card(surface, app, event, country, x: int, width: int, top: int,
+                           slide: int, t: float) -> None:
     """The three option buttons and, below them, the country card."""
-    # three option buttons: text only, never the values
-    y = top + 40
-    bw = (width - 2 * 30) // 3
-    bh = max(ui.Button.height_for(o, bw) for o in event.options)
+    gap = 10
+    bw = (width - 2 * gap) // 3
+    options = _in_order(app, event.options)
+    bh = max(ui.Button.height_for(o, bw) for o in options)
+    hover = _hover(app)
     app.buttons = []
-    for i, option in enumerate(_in_order(app, event.options)):
-        button = ui.Button((x + i * (bw + 30), y, bw, bh), i + 1, option)
-        button.draw(surface)
+    for i, option in enumerate(options):
+        rect = pygame.Rect(x + i * (bw + gap), top - slide, bw, bh)
+        button = ui.Button(rect.move(0, slide), i + 1, option)       # where it ends up (for taps)
         app.buttons.append(button)
+        rise = round(14 * (1 - ui.ease_back(min(1.0, max(0.0, (t - 0.25 - i * 0.08) / 0.3)))))
+        shown = ui.Button(rect, i + 1, option)
+        if t > 0.25 + i * 0.08:
+            shown.draw(surface, hover is not None and button.hit(hover), rise)
 
-    # country card
     if app.show_card:
-        y += bh + 44
-        ui.text(surface, country.name, "bold", 42, ui.INK, (x, y))
+        y = top - slide + bh + 14
+        room = CARD.bottom - 8 - (y + slide)
+        size = 2 if room >= 20 + 4 * 20 else 1
+        step = 20 if size == 2 else 12
+        ui.text(surface, country.name, (x, y), size, country.color, bold=True, shadow=ui.CREAM_DARK)
         for i, fact in enumerate(country.card):
-            ui.text(surface, fact, "text", 38, ui.INK, (x, y + 58 + i * 48))
+            fy = y + (step + 2) + i * step
+            surface.fill(ui.GOLD, (x + 2, fy + 3 * size, 2 * size, 2 * size))
+            ui.text(surface, fact, (x + 4 * size + 6, fy), size, ui.INK)
 
 
 def _shown_order(app, options) -> list[int]:
@@ -393,60 +438,114 @@ def _in_order(app, options) -> list[str]:
 
 # ----- Reveal ----------------------------------------------------------------------
 
-def draw_reveal(surface, app) -> None:
-    _backdrop(surface, app, "reveal", REVEAL, banknote=True)
+REVEAL_NUMBER = (320, 116)
 
+
+def draw_reveal(surface, app) -> None:
+    _board_backdrop(surface, app)
+    t = app.scene_time
     record = app.record
     country = app.content.country(record.code)
     event = app.content.event_by_id(record.event_id)
     result = app.content.result(record.event_id, record.code)
-    x, width = REVEAL.x + 70, REVEAL.w - 140
+    delta = record.delta
+    main, dark = ui.value_color(delta), ui.value_dark(delta)
+    if delta == 0:
+        main, dark = ui.GREY, ui.GREY_DARK
 
-    ui.text(surface, TEXT["chose"].format(name=country.name, option=event.options[record.choice]),
-            "bold", 46, ui.INK, (x, REVEAL.y + 60))
+    # a soft, turning sunburst in green (growth), red (a drop) or grey (no change)
+    cx, cy = REVEAL_NUMBER
+    glow = pygame.Surface((W, H), pygame.SRCALPHA)
+    ui.rays(glow, (cx, cy), 430, (*ui.shade(main, 1.35), 70), t * 0.3, 14)
+    ui.rays(glow, (cx, cy), 430, (*ui.shade(main, 1.6), 40), -t * 0.2 + 0.11, 14)
+    surface.blit(glow, (0, 0))
+    _medallion(surface, (cx, cy), 64, main, dark, t)
+    app.fx.draw(surface)
 
-    # the big number over the guilloche rosette
-    center = (ui.W // 2, REVEAL.y + 330)
-    rosette = ui.guilloche(400)
-    surface.blit(rosette, rosette.get_rect(center=center))
+    # who chose what, on a ribbon in the team's colour
+    ui.ribbon(surface, (W // 2, 18), TEXT["chose"].format(name=country.name, option=event.options[record.choice]),
+              country.color, 2, ui.WHITE)
+
+    # the big number: drops in, then counts up
     shown = app.count_value()
-    num = ui.text(surface, ui.signed_pct(shown), "display", 160, ui.value_color(record.delta),
-                  center, "center")
-    ui.trend_mark(surface, (num.left - 60, center[1]), 80, record.delta)
+    label = ui.signed_pct(shown)
+    full = 9
+    while full > 5 and ui.width(ui.signed_pct(delta), full, True) > 150:
+        full -= 1
+    pop = ui.ease_back(min(1.0, t / 0.3))
+    size = full if pop > 0.98 else max(3, round(full * (0.55 + 0.45 * pop)))
+    ui.text(surface, label, (cx + 2, cy - 2), size, ui.WHITE, "center", True,
+                  outline=ui.INK, depth=4, depth_color=dark, gradient=[ui.WHITE, ui.shade(main, 1.6), ui.shade(main, 1.3)])
 
     if app.counted:
+        since = t - app.counted_at
         if record.best:
-            seal = ui.stamp(TEXT["best_move"], country.color)
-            surface.blit(seal, seal.get_rect(center=(num.right + 250, center[1] - 10)))
+            k = ui.ease_back(min(1.0, since / 0.3))
+            ui.ribbon(surface, (cx, 206 - 20 * (1 - k)), TEXT["best_move"], ui.GOLD, 3, ui.INK)
+            for side in (-1, 1):
+                ui.draw_icon(surface, "star", (cx + side * (110 + 4 * math.sin(t * 6)), 204), 2)
         else:
             names = TEXT["options_join"].join(event.options[i] for i in result.best_indices)
-            ui.text(surface, TEXT["best_for"].format(name=country.name, options=names,
-                                                     value=ui.signed_pct(result.best_value)),
-                    "bold", 42, ui.INK, (x, REVEAL.y + 500))
+            line = TEXT["best_for"].format(name=country.name, options=names, value=ui.signed_pct(result.best_value))
+            box_w = min(W - 20, ui.width(line, 2, True) + 24)
+            box = pygame.Rect(0, 0, box_w, 22)
+            box.center = (cx, 206)
+            ui.panel(surface, box, ui.INK, ui.GOLD, chamfer=2, light=ui.GREY_DARK, dark=ui.INK)
+            ui.text(surface, line, box.center, 2, ui.GOLD_LIGHT, "center", True)
 
-    # all three options with their values for this country
-    y = REVEAL.y + 590
-    col_w = width // 3
-    for slot, i in enumerate(_shown_order(app, event.options)):
-        option = event.options[i]
-        cx = x + slot * col_w
-        lines = ui.wrap(option, "text", 38, col_w - 40)[:2]
+    # all three options with their values, in the order they were shown
+    order = _shown_order(app, event.options)
+    col_w = (REVEAL.w - 20) // 3
+    y = 224
+    for slot, i in enumerate(order):
+        rect = pygame.Rect(REVEAL.x + 10 + slot * col_w, y, col_w - 8, 44)
+        appear = ui.ease_back(min(1.0, max(0.0, (t - 0.35 - slot * 0.1) / 0.3)))
+        if appear <= 0:
+            continue
+        rect.y += round(12 * (1 - appear))
+        chosen = i == record.choice
+        best = i in result.best_indices
+        ui.panel(surface, rect, ui.GOLD_LIGHT if chosen else ui.CREAM, ui.INK, depth=3,
+                 side=ui.GOLD_DARK if chosen else ui.CREAM_DARK)
+        size = 2 if len(ui.wrap(event.options[i], 2, rect.w - 74, True)) <= 2 else 1
+        lines = ui.wrap(event.options[i], size, rect.w - 74, True)[:2]
+        step = 18 if size == 2 else 12
+        top = rect.y + (rect.h - 3 - len(lines) * step) // 2 + (1 if size == 2 else 2)
         for k, line in enumerate(lines):
-            ui.text(surface, line, "text", 38, ui.INK, (cx, y + k * 44))
-        vy = y + 100
+            ui.text(surface, line, (rect.x + 8, top + k * step), size, ui.INK, bold=size == 1)
         value = result.values[i]
-        ui.trend_mark(surface, (cx + 16, vy + 22), 30, value)
-        r = ui.text(surface, ui.signed_pct(value), "bold", 38, ui.value_color(value),
-                    (cx + 42 if value else cx, vy))
-        if i in result.best_indices:
-            tag = ui.render(TEXT["best_tag"], "bold", 30, ui.INK)
-            box = tag.get_rect(midleft=(r.right + 24, r.centery)).inflate(20, 6)
-            pygame.draw.rect(surface, ui.INK, box, 3, border_radius=8)
-            surface.blit(tag, tag.get_rect(center=box.center))
+        v = ui.text(surface, ui.signed_pct(value), (rect.right - 8, rect.centery), 2, ui.value_color(value),
+                    "midright", True)
+        ui.trend_mark(surface, (v.left - 8, rect.centery), value, 1)
+        if best:
+            ui.draw_icon(surface, "star", (rect.right - 4, rect.y + 2), 1)
 
-    ui.paragraph(surface, result.reason, "text", 38, ui.INK, (x, REVEAL.y + 760), width)
-    ui.text(surface, _say(app, "space_continue"), "bold", 34, ui.INK,
-            (REVEAL.right - 50, REVEAL.bottom - 40), "bottomright", alpha=ui.pulse(app.scene_time))
+    # why, on a paper strip
+    box = pygame.Rect(REVEAL.x + 10, 276, REVEAL.w - 20, 50)
+    if t > 0.5:
+        ui.panel(surface, box, ui.CREAM, ui.INK, depth=3)
+        ui.paragraph(surface, result.reason, (box.x + 10, box.y + 6), 2, ui.INK, box.w - 20, max_lines=2,
+                     gap=20)
+    ui.prompt(surface, _say(app, "space_continue"), (W // 2, 344), t)
+
+
+def _medallion(surface, center, r: int, main, dark, t: float) -> None:
+    """A big 3D coin behind the number, with a rim, an inner ring and a shine."""
+    cx, cy = center
+    wob = round(2 * math.sin(t * 5))
+    pygame.draw.circle(surface, ui.INK, (cx, cy + 6), r + 3 + wob)
+    pygame.draw.circle(surface, dark, (cx, cy + 6), r + 2 + wob)
+    pygame.draw.circle(surface, ui.INK, (cx, cy), r + 3 + wob)
+    pygame.draw.circle(surface, ui.shade(main, 1.25), (cx, cy), r + 2 + wob)
+    pygame.draw.circle(surface, main, (cx, cy), r - 2 + wob)
+    pygame.draw.circle(surface, ui.shade(main, 0.8), (cx, cy), r - 8 + wob, 2)
+    for k in range(12):                                   # little studs around the rim
+        a = k * math.pi / 6 + t * 0.4
+        surface.fill(ui.shade(main, 1.5), (round(cx + math.cos(a) * (r - 4 + wob)) - 1,
+                                           round(cy + math.sin(a) * (r - 4 + wob)) - 1, 2, 2))
+    shine = pygame.Rect(0, 0, r, r)
+    shine.center = (cx - r // 3, cy - r // 3)
+    pygame.draw.arc(surface, ui.shade(main, 1.7), shine, math.radians(100), math.radians(170), 3)
 
 
 # ----- Final results ------------------------------------------------------------------
@@ -455,43 +554,87 @@ def draw_final(surface, app) -> None:
     if app.single():
         _draw_final_single(surface, app)
         return
-    app.confetti.draw(surface)       # behind the text, so names stay readable
+    t = app.scene_time
+    scenery.draw(surface, "sunset", app.clock)
     state = app.state
     ranking = state.ranking()
     winners = [s.code for s in ranking if s.place == 1]
-    names = [_name(app, c) for c in winners]
+    names = [app.content.country(c).name for c in winners]
     if len(names) == 1:
         headline = TEXT["winner"].format(name=names[0])
     else:
         headline = TEXT["winners"].format(names=TEXT["names_join"].join(names))
-    size = 120
-    while size > 72 and ui.font("display", size).size(headline)[0] > 1700:
-        size -= 8
-    ui.text(surface, headline, "display", size, ui.INK, (ui.W // 2, 110), "center")
-    ui.text(surface, TEXT["final_title"], "bold", 42, ui.INK, (360, 230))
+    size = 6
+    while size > 2 and ui.width(headline, size, True) > 600:
+        size -= 1
+    _title_text(surface, headline, (W // 2, 34), size, t, wave=2, depth=4, drop=t * 1.2)
 
-    y = 300
-    row_h = min(110, 640 // max(1, len(ranking)))
-    for s in ranking:
-        cy = y + row_h // 2
+    _podium(surface, app, ranking[:3], t)
+    app.confetti.draw(surface)
+
+    # the full ranking on the right
+    box = pygame.Rect(318, 76, 306, 214)
+    ui.panel(surface, box, ui.CREAM, depth=4)
+    ui.kente(surface, (box.x + 1, box.y + 1, box.w - 2, 6), t * 8)
+    ui.text(surface, TEXT["final_title"], (box.x + 10, box.y + 12), 2, ui.GOLD_DARK, bold=True)
+    row_h = min(36, (box.h - 36) // max(1, len(ranking)))
+    for k, s in enumerate(ranking):
+        appear = min(1.0, max(0.0, (t - 0.6 - k * 0.15) / 0.25))
+        if appear <= 0:
+            continue
+        y = box.y + 32 + k * row_h
+        row = pygame.Rect(box.x + 6, y, box.w - 12, row_h - 3)
         if s.place == 1:
-            ui.card(surface, pygame.Rect(330, y + 4, 1260, row_h - 8), ui.LINE, ui.INK, 4, 10)
-        ui.text(surface, TEXT["place"].format(place=s.place), "bold", 46, ui.INK, (360, cy), "midleft")
-        _country_line(surface, app, s.code, (430, cy))
-        num = ui.text(surface, ui.signed_pct(s.score), "display", 56, ui.value_color(s.score),
-                      (1170, cy), "midright")
-        ui.trend_mark(surface, (num.left - 26, cy), 30, s.score)
+            ui.panel(surface, row, ui.GOLD_LIGHT, ui.GOLD_DARK, chamfer=2, shadow=False)
+        ui.text(surface, TEXT["place"].format(place=s.place), (row.x + 6, row.centery), 2, ui.INK, "midleft", True)
+        _country_line(surface, app, s.code, (row.x + 26, row.centery - 4), 2)
         ui.text(surface, TEXT["best_moves"].format(best=s.best_moves, turns=s.turns),
-                "text", 38, ui.INK, (1210, cy), "midleft")
-        y += row_h
+                (row.x + 42, row.centery + 9), 1, ui.GREY_DARK, "midleft")
+        ui.text(surface, ui.signed_pct(s.score), (row.right - 6, row.centery), 3, ui.value_color(s.score),
+                "midright", True)
+
     if WEB:
-        app.download_rect = _prompt(surface, _say(app, "download_log"), 915)
-    _pulsing_button(surface, _say(app, "final_continue"), (ui.W // 2, 1005), app.scene_time, False)
+        app.download_rect = ui.text(surface, _say(app, "download_log"), (W // 2, 308), 1, ui.WHITE, "center",
+                                    True, outline=ui.INK)
+    ui.prompt(surface, _say(app, "final_continue"), (W // 2, 336), t)
+
+
+def _podium(surface, app, top3, t) -> None:
+    """3D podium blocks with the best three teams standing on them."""
+    base_y = 292
+    spots = [(150, 86, 1), (68, 58, 2), (232, 40, 3)]        # (centre x, height, which of the three)
+    heights = {1: 86, 2: 58, 3: 40}
+    for k, s in enumerate(top3):
+        cx, _h, _ = spots[k]
+        h = heights.get(s.place, 36)
+        grow = ui.ease_out(min(1.0, max(0.0, (t - 0.2 - k * 0.15) / 0.5)))
+        h = max(6, round(h * grow))
+        rect = pygame.Rect(cx - 36, base_y - h, 72, h)
+        top = pygame.Rect(rect.x, rect.y - 8, rect.w, 8)
+        color = (ui.GOLD, ui.GREY, ui.ORANGE)[min(2, s.place - 1)]
+        pygame.draw.polygon(surface, ui.shade(color, 1.3), [(top.x, top.bottom), (top.x + 8, top.y),
+                                                              (top.right + 8, top.y), (top.right, top.bottom)])
+        pygame.draw.polygon(surface, ui.shade(color, 0.6), [(rect.right, rect.y), (rect.right + 8, rect.y - 8),
+                                                              (rect.right + 8, rect.bottom - 8), (rect.right, rect.bottom)])
+        ui.panel(surface, rect, color, ui.INK, chamfer=0, shadow=False)
+        pygame.draw.lines(surface, ui.INK, True, [(top.x, top.bottom), (top.x + 8, top.y), (top.right + 8, top.y),
+                                                   (top.right + 8, rect.bottom - 8), (rect.right, rect.bottom),
+                                                   (rect.x, rect.bottom)])
+        if grow > 0.95:
+            ui.text(surface, str(s.place), (rect.centerx, rect.y + min(26, h // 2 + 4)), 4, ui.WHITE, "center", True,
+                    outline=ui.INK)
+            country = app.content.country(s.code)
+            jump = 6 * abs(math.sin(t * 5 + k)) if s.place == 1 else 0
+            ui.pawn(surface, (rect.centerx + 4, rect.y - 3), country.color, 2, lift=jump)
+            ui.text(surface, country.name, (rect.centerx + 4, rect.y - 46 - jump), 1, ui.WHITE, "center", True,
+                    outline=ui.INK)
 
 
 def _draw_final_single(surface, app) -> None:
     """Singleplayer: the progress as a number and a bar that fills from the middle,
     with a lion on the right that gets fat (gains) or thin (losses) as it fills."""
+    t = app.scene_time
+    scenery.draw(surface, "sunset", app.clock, sun=False)
     state = app.state
     code = state.codes[0]
     country = app.content.country(code)
@@ -500,136 +643,190 @@ def _draw_final_single(surface, app) -> None:
     scale = state.rounds * max(abs(v) for r in app.content.results.values() for v in r.values)
 
     app.confetti.draw(surface)
-    draw_lion(surface, shown, scale, app.scene_time)      # behind the text, so that stays readable
-    x = 680                                                 # middle of the left half
-    ui.text(surface, TEXT["single_final_title"], "display", 110, ui.INK, (x, 120), "center")
-    label_w = 76 + ui.font("bold", 52).size(country.name)[0]
-    _country_line(surface, app, code, (x - label_w // 2, 250), 52, "bold")
-    num = ui.text(surface, ui.signed_pct(value), "display", 160, ui.value_color(value), (x, 420), "center")
-    ui.trend_mark(surface, (num.left - 60, 420), 80, value)
+    draw_lion(surface, shown, scale, t)                     # behind the text, so that stays readable
+    x = 214
+    size = 4
+    while size > 2 and ui.width(TEXT["single_final_title"], size, True) > 2 * x - 16:
+        size -= 1
+    ui.text(surface, TEXT["single_final_title"], (x, 36), size, ui.GOLD, "center", True, outline=ui.INK,
+            depth=3, depth_color=ui.GOLD_DARK)
+    label_w = 16 + ui.width(country.name, 3, True)
+    ui.pawn(surface, (x - label_w // 2 + 6, 90), country.color, 2, shadow=False)
+    ui.text(surface, country.name, (x - label_w // 2 + 20, 80), 3, ui.WHITE, "midleft", True, outline=ui.INK)
+    main = ui.value_color(value) if value else ui.GREY
+    num = ui.text(surface, ui.signed_pct(value), (x + 8, 140), 8, ui.WHITE, "center", True, outline=ui.INK,
+                  depth=5, depth_color=ui.value_dark(value),
+                  gradient=[ui.WHITE, ui.shade(main, 1.5), ui.shade(main, 1.2)])
+    if value:
+        ui.draw_icon(surface, "up" if value > 0 else "down", (num.left - 18, 140), 3)
 
-    # the bar: zero in the middle, green fills to the right, red to the left
-    bar = pygame.Rect(0, 560, 1080, 90)
+    bar = pygame.Rect(0, 196, 360, 24)
     bar.centerx = x
     half = bar.w // 2
-    pygame.draw.rect(surface, ui.WHITE, bar, border_radius=45)
+    ui.panel(surface, bar.inflate(6, 6), ui.INK, ui.INK, chamfer=3)
+    surface.fill(ui.CREAM_DARK, bar)
     fill = min(half, round(half * abs(shown) / max(1, scale)))
     if fill > 0:
+        color = ui.GAIN if shown > 0 else ui.LOSS
         part = pygame.Rect(bar.centerx if shown > 0 else bar.centerx - fill, bar.y, fill, bar.h)
-        pygame.draw.rect(surface, ui.GAIN if shown > 0 else ui.LOSS, part,
-                         border_top_right_radius=45 if shown > 0 else 0,
-                         border_bottom_right_radius=45 if shown > 0 else 0,
-                         border_top_left_radius=0 if shown > 0 else 45,
-                         border_bottom_left_radius=0 if shown > 0 else 45)
-    pygame.draw.rect(surface, ui.INK, bar, 5, border_radius=45)
-    pygame.draw.line(surface, ui.INK, (bar.centerx, bar.y - 18), (bar.centerx, bar.bottom + 18), 5)
+        surface.fill(color, part)
+        surface.fill(ui.shade(color, 1.35), (part.x, part.y + 2, part.w, 4))
+        surface.fill(ui.shade(color, 0.7), (part.x, part.bottom - 4, part.w, 4))
+        for sx in range(part.x - (int(t * 30) % 12), part.right, 12):      # moving stripes like fuel
+            pygame.draw.line(surface, ui.shade(color, 1.15), (max(part.x, sx), part.bottom - 1),
+                             (min(part.right - 1, sx + 6), part.y))
+    pygame.draw.line(surface, ui.INK, (bar.centerx, bar.y - 6), (bar.centerx, bar.bottom + 5), 2)
     for bx, v in ((bar.left, -scale), (bar.centerx, 0), (bar.right, scale)):
-        ui.text(surface, ui.signed_pct(v), "bold", 38, ui.value_color(v), (bx, bar.bottom + 28), "midtop")
+        ui.text(surface, ui.signed_pct(v), (bx, bar.bottom + 8), 2, ui.WHITE, "midtop", True, outline=ui.INK)
 
     if WEB:
-        app.download_rect = ui.text(surface, _say(app, "download_log"), "text", 38, ui.INK, (x, 915), "center")
-    _pulsing_button(surface, _say(app, "final_continue"), (x, 1005), app.scene_time, False)
+        app.download_rect = ui.text(surface, _say(app, "download_log"), (x, 290), 1, ui.WHITE, "center", True,
+                                    outline=ui.INK)
+    ui.prompt(surface, _say(app, "final_continue"), (x, 330), t)
 
 
 # ----- Game style and country choice ------------------------------------------------------
 
 def draw_mode(surface, app) -> None:
-    """Two green panels: 1 = singleplayer, 2 = multiplayer."""
-    _cached(surface, app, _mode_static)
-    on_photo = ui.background("mode") is not None
-    _pulsing_button(surface, _say(app, "mode_prompt"), (ui.W // 2, 975), app.scene_time, on_photo)
-
-
-def _mode_static(surface, app) -> None:
-    _photo(surface, "mode", shade=90)
-    for panel, label in zip(mode_panels(), (TEXT["mode_single"], TEXT["mode_multi"])):
-        ui.card(surface, panel, ui.GAIN, ui.WHITE, 6, 30)
-        ui.text(surface, label, "bold", 80, ui.WHITE, panel.center, "center")
+    """Two big 3D panels: singleplayer and multiplayer."""
+    t = app.scene_time
+    scenery.draw(surface, "sunset", app.clock)
+    _logo_small(surface, (W // 2, 38), app.clock)
+    hover = _hover(app)
+    colors = [c.color for c in app.all_content.countries] or [ui.GAIN]
+    for k, (panel, label) in enumerate(zip(mode_panels(), (TEXT["mode_single"], TEXT["mode_multi"]))):
+        appear = ui.ease_back(min(1.0, max(0.0, (t - k * 0.12) / 0.4)))
+        if appear <= 0:
+            continue
+        sink = 3 if hover and panel.collidepoint(hover) else 0
+        face = panel.move(0, round(60 * (1 - appear)) + sink + round(2 * math.sin(t * 2.5 + k * 1.6)))
+        ui.panel(surface, face, ui.GAIN if not sink else ui.shade(ui.GAIN, 1.15), ui.INK, depth=7 - sink,
+                 side=ui.GAIN_DARK, chamfer=4)
+        ui.kente(surface, (face.x + 1, face.y + 1, face.w - 2, 7), t * 10 * (1 if k else -1))
+        ui.text(surface, label, (face.centerx, face.bottom - 30), 3, ui.WHITE, "center", True,
+                shadow=ui.GAIN_DARK, outline=ui.INK)
+        if k == 0:
+            ui.pawn(surface, (face.centerx, face.y + 96), colors[0], 4, shadow=False,
+                    lift=4 * abs(math.sin(t * 3)))
+        else:
+            for i, col in enumerate(colors[:5]):
+                px = face.centerx + (i - (min(5, len(colors)) - 1) / 2) * 34
+                ui.pawn(surface, (px, face.y + 96), col, 3, shadow=False, lift=4 * abs(math.sin(t * 3 + i * 0.7)))
+    ui.prompt(surface, _say(app, "mode_prompt"), (W // 2, 326), t)
 
 
 def draw_country(surface, app) -> None:
-    """Singleplayer: one card per country, chosen with its number."""
-    _cached(surface, app, _country_static)
-    if app.player is None:
-        on_photo = ui.background("country") is not None
-        prompt = _say(app, "country_prompt").format(count=len(app.all_content.countries))
-        _pulsing_button(surface, prompt, (ui.W // 2, 975), app.scene_time, on_photo)
-
-
-def _country_static(surface, app) -> None:
-    on_photo = _photo(surface, "country", shade=90)
-    ui.text(surface, TEXT["country_title"], "display", 100, ui.WHITE if on_photo else ui.INK,
-            (ui.W // 2, 130), "center")
+    """Singleplayer: one 3D card per country, chosen with its number."""
+    t = app.scene_time
+    scenery.draw(surface, "sunset", app.clock)
+    ui.text(surface, TEXT["country_title"], (W // 2, 40), 4, ui.GOLD, "center", True, outline=ui.INK, depth=3,
+            depth_color=ui.GOLD_DARK)
     countries = app.all_content.countries
-    cards = country_cards(len(countries))
-    for number, (country, card) in enumerate(zip(countries, cards), start=1):
-        width = card.w
+    hover = _hover(app)
+    for number, (country, card) in enumerate(zip(countries, country_cards(len(countries))), start=1):
+        appear = ui.ease_back(min(1.0, max(0.0, (t - number * 0.07) / 0.35)))
+        if appear <= 0:
+            continue
         picked = country.code == app.player
+        sink = 3 if (hover and card.collidepoint(hover) and app.player is None) else 0
+        jump = 0
         if picked:
-            ui.card(surface, card, LANDED_FILL, ui.GAIN, 10, 24)
-        else:
-            ui.card(surface, card, ui.PAPER, ui.INK, 4, 24)
-        ui.text(surface, str(number), "display", 130, (0, 0, 0), (card.centerx, card.y + 30), "midtop")
-        ui.disc(surface, (card.centerx, card.y + 300), 70, country.color, country.code)
-        flag = ui.flag(country.code, 50)
-        if flag is not None:
-            surface.blit(flag, flag.get_rect(midtop=(card.centerx, card.y + 380)))
-        for i, line in enumerate(ui.wrap(country.name, "bold", 42, width - 30)[:2]):
-            ui.text(surface, line, "bold", 42, ui.INK, (card.centerx, card.y + 450 + i * 46), "midtop")
+            since = t - app.picked_at
+            jump = round(18 * math.sin(min(1.0, since / 0.35) * math.pi))
+        face = card.move(0, round(70 * (1 - appear)) + sink - jump)
+        fill = ui.GAIN_LIGHT if picked else ui.CREAM
+        ui.panel(surface, face, fill, ui.GAIN_DARK if picked else ui.INK, depth=6 - sink,
+                 side=ui.GAIN if picked else ui.CREAM_DARK, chamfer=4)
+        surface.fill(country.color, (face.x + 1, face.y + 1, face.w - 2, 10))
+        badge = pygame.Rect(0, 0, 26, 26)
+        badge.center = (face.centerx, face.y + 30)
+        ui.panel(surface, badge, ui.INK, None, chamfer=3, shadow=False, light=ui.GREY_DARK, dark=ui.INK)
+        ui.text(surface, str(number), badge.center, 2, ui.GOLD_LIGHT, "center", True)
+        ui.pawn(surface, (face.centerx, face.y + 118), country.color, 4,
+                lift=3 * abs(math.sin(t * 3 + number)) if picked or sink else 0)
+        for i, line in enumerate(ui.wrap(country.name, 2, face.w - 10, True)[:2]):
+            ui.text(surface, line, (face.centerx, face.y + 134 + i * 20), 2, ui.INK, "midtop", True)
+    app.fx.draw(surface)
+    if app.player is None:
+        prompt = _say(app, "country_prompt").format(count=len(countries))
+        ui.prompt(surface, prompt, (W // 2, 326), t)
 
 
 # ----- Sound check and credits ----------------------------------------------------------
 
 def draw_sound(surface, app) -> None:
-    """Big speaker, a hippo grooving with headphones and a shaking "SOUND ON!!!"."""
-    _cached(surface, app, _sound_static)
-    on_photo = ui.background("sound") is not None
+    """A big speaker with a pulsing equaliser, a grooving hippo and a shaking "SOUND ON!!!"."""
     t = app.scene_time
-    draw_hippo(surface, t, (1610, 960))
-    shake = (9 * math.sin(t * 43), 6 * math.sin(t * 57 + 1.3))
-    ui.text(surface, TEXT["sound_title"], "display", 150, ui.WHITE if on_photo else ui.INK,
-            (ui.W // 2 + shake[0], 770 + shake[1]), "center")
-    _pulsing_button(surface, _say(app, "sound_continue"), (ui.W // 2, 985), t, on_photo)
-
-
-def _sound_static(surface, app) -> None:
-    _photo(surface, "sound", shade=90)
-    center = (ui.W // 2, 370)
-    pygame.draw.circle(surface, ui.WHITE, center, 260)
-    pygame.draw.circle(surface, ui.INK, center, 260, 5)
-    icon = ui.image("sound.png", 360)
+    scenery.draw(surface, "sunset", app.clock, sun=False)
+    center = (W // 2, 112)
+    beat = abs(math.sin(math.pi * t / 0.6))
+    for k in range(3):                                   # sound waves going out
+        phase = (t * 0.9 + k / 3) % 1.0
+        r = round(70 + 60 * phase)
+        if phase < 0.85:
+            pygame.draw.circle(surface, ui.GOLD_LIGHT if k % 2 else ui.WHITE, center, r, 2)
+    pygame.draw.circle(surface, ui.INK, center, 72 + round(3 * beat))
+    pygame.draw.circle(surface, ui.CREAM, center, 69 + round(3 * beat))
+    pygame.draw.circle(surface, ui.GOLD, center, 69 + round(3 * beat), 3)
+    icon = ui.image("sound.png", 100)
     if icon is not None:
         surface.blit(icon, icon.get_rect(center=center))
+    else:
+        ui.draw_icon(surface, "speaker", center, 8)
+    for i in range(14):                                  # equaliser bars along the ground
+        h = 6 + round(26 * abs(math.sin(t * (3 + i % 4) + i * 1.7)) * (0.5 + 0.5 * beat))
+        x = 22 + i * 13
+        for j in range(0, h, 4):
+            color = ui.GAIN if j < 14 else (ui.GOLD if j < 24 else ui.LOSS)
+            surface.fill(color, (x, 300 - j, 10, 3))
+    draw_hippo(surface, t, (562, 322))
+    shake = (round(3 * math.sin(t * 43)), round(2 * math.sin(t * 57 + 1.3)))
+    ui.text(surface, TEXT["sound_title"], (282 + shake[0], 232 + shake[1]), 7, ui.WHITE, "center", True,
+            outline=ui.INK, depth=5, depth_color=ui.LOSS_DARK, gradient=[ui.WHITE, ui.GOLD_LIGHT, ui.GOLD])
+    ui.prompt(surface, _say(app, "sound_continue"), (W // 2, 330), t)
 
 
 def draw_credits(surface, app) -> None:
-    """White screen with the team's photos and roles."""
+    """The team's photos and roles."""
     _cached(surface, app, _credits_static)
-    _pulsing_button(surface, _say(app, "play_again"), (ui.W // 2, 985), app.scene_time, False)
+    t = app.scene_time
+    ui.kente(surface, (0, 0, W, 8), t * 14)
+    ui.kente(surface, (0, H - 8, W, 8), -t * 14)
+    app.fx.draw(surface)
+    ui.prompt(surface, _say(app, "play_again"), (W // 2, 339), t)
+
+
+def _credits_rows():
+    rows = TEXT["credits"]
+    if rows and isinstance(rows[0], tuple):               # an old flat list: one row
+        rows = [rows]
+    return rows
 
 
 def _credits_static(surface, app) -> None:
-    surface.fill(ui.WHITE)
-    rows = TEXT["credits"]
-    if rows and isinstance(rows[0], tuple):           # an old flat list: one row
-        rows = [rows]
-    photo_h, gap, label = 330, 260, 60
-    row_h = photo_h + 20 + label + 30
-    y = max(30, (930 - row_h * len(rows)) // 2)
+    surface.fill(ui.CREAM_LIGHT)
+    for y in range(16, H - 16, 16):                       # a faint woven pattern
+        for x in range((y // 16) % 2 * 16, W, 32):
+            surface.fill(ui.CREAM, (x, y, 16, 16))
+    rows = _credits_rows()
+    photo_h, gap, label = 118, 70, 18
+    y = 16
     for people in rows:
         pictures = [ui.image(file, photo_h) for file, _role in people]
         widths = [p.get_width() if p else photo_h * 3 // 4 for p in pictures]
-        x = (ui.W - sum(widths) - gap * (len(people) - 1)) // 2
+        x = (W - sum(widths) - gap * (len(people) - 1)) // 2
         for (file, role), picture, width in zip(people, pictures, widths):
             frame = pygame.Rect(x, y, width, photo_h)
+            ui.panel(surface, frame.inflate(10, 10), ui.GOLD, ui.INK, depth=4, side=ui.GOLD_DARK, chamfer=3)
             if picture is not None:
                 surface.blit(picture, frame)
             else:
-                ui.card(surface, frame, ui.LINE, None)
-            pygame.draw.rect(surface, ui.INK, frame, 5)
-            ui.text(surface, role, "display", label, ui.INK, (frame.centerx, frame.bottom + 16), "midtop")
+                surface.fill(ui.CREAM_DARK, frame)
+            pygame.draw.rect(surface, ui.INK, frame, 1)
+            ui.text(surface, role, (frame.centerx, frame.bottom + 13), 2, ui.INK, "midtop", True,
+                    shadow=ui.CREAM_DARK)
             x += width + gap
-        y += row_h
+        y += photo_h + 13 + label + 7
 
 
 # ----- Overlays ----------------------------------------------------------------------
@@ -638,64 +835,64 @@ def draw_overlays(surface, app) -> None:
     if app.show_help:
         rows = TEXT["controls"]
         if config.TIMER_SECONDS <= 0:
-            rows = [r for r in rows if r[0] != "P"]      # no timer, so nothing to pause
-        box = pygame.Rect(1120, 120, 740, 110 + len(rows) * 54)
-        ui.card(surface, box)
-        ui.text(surface, TEXT["controls_title"], "bold", 42, ui.INK, (box.x + 30, box.y + 24))
+            rows = [r for r in rows if r[0] != "P"]
+        box = pygame.Rect(300, 34, 330, 34 + len(rows) * 22)
+        ui.panel(surface, box, ui.CREAM, depth=3)
+        ui.text(surface, TEXT["controls_title"], (box.x + 10, box.y + 8), 2, ui.INK, bold=True)
         for i, (key, action) in enumerate(rows):
-            y = box.y + 96 + i * 54
-            ui.text(surface, key, "bold", 30, ui.INK, (box.x + 30, y))
-            ui.text(surface, action, "text", 30, ui.INK, (box.x + 300, y))
+            y = box.y + 32 + i * 22
+            ui.text(surface, key, (box.x + 10, y), 1, ui.GOLD_DARK, bold=True)
+            ui.paragraph(surface, action, (box.x + 112, y), 1, ui.INK, box.w - 120, max_lines=2)
     if app.touch and app.scene not in ("error", "crash"):
         _menu_button(surface)
     if app.menu_open:
         _draw_menu(surface, app)
     if app.toast_left > 0 and app.toast:
-        label = ui.render(app.toast, "bold", 34, ui.INK)
-        box = label.get_rect(center=(ui.W // 2, 1030)).inflate(60, 24)
-        ui.card(surface, box)
-        surface.blit(label, label.get_rect(center=box.center))
+        tw = ui.width(app.toast, 2, True)
+        box = pygame.Rect(0, 0, tw + 30, 24)
+        box.center = (W // 2, 300)
+        ui.panel(surface, box, ui.INK, ui.GOLD, chamfer=3, light=ui.GREY_DARK, dark=ui.INK)
+        ui.text(surface, app.toast, box.center, 2, ui.GOLD_LIGHT, "center", True)
 
 
 def _menu_button(surface) -> None:
-    """Round button with three lines: opens the touch menu."""
     (x, y), r = MENU_BUTTON
-    pygame.draw.circle(surface, ui.INK, (x, y), r)
-    pygame.draw.circle(surface, ui.WHITE, (x, y), r, 4)
-    for dy in (-13, 0, 13):
-        pygame.draw.line(surface, ui.WHITE, (x - 18, y + dy), (x + 18, y + dy), 6)
+    rect = pygame.Rect(0, 0, 2 * r, 2 * r)
+    rect.center = (x, y)
+    ui.panel(surface, rect, ui.INK, ui.GOLD, chamfer=3, light=ui.GREY_DARK, dark=ui.INK)
+    for dy in (-5, 0, 5):
+        surface.fill(ui.GOLD_LIGHT, (x - 6, y + dy - 1, 12, 2))
 
 
 def _draw_menu(surface, app) -> None:
-    """Big buttons for what the keyboard keys do: undo, sound, fullscreen, end.
-
-    The darkened game behind the menu is drawn by App.draw (once, then reused).
-    """
+    """Big buttons for what the keyboard keys do: undo, sound, fullscreen, end."""
     items = menu_items(app)
-    box = items[0][3].unionall([rect for *_, rect in items]).inflate(80, 80)
-    box.y -= 70           # room for the title above the buttons
-    box.h += 70
-    ui.card(surface, box, ui.PAPER, ui.INK, 4, 24)
-    ui.text(surface, TEXT["menu_title"], "display", 64, ui.INK, (box.centerx, box.y + 20), "midtop")
+    box = items[0][3].unionall([rect for *_, rect in items]).inflate(30, 30)
+    box.y -= 26
+    box.h += 26
+    ui.panel(surface, box, ui.CREAM, depth=4)
+    ui.kente(surface, (box.x + 1, box.y + 1, box.w - 2, 7), app.scene_time * 10)
+    ui.text(surface, TEXT["menu_title"], (box.centerx, box.y + 20), 3, ui.INK, "center", True)
     for action, label, usable, rect in items:
         armed = action == "end" and app.end_armed > 0
-        fill = ui.LOSS if armed else (ui.PAPER if usable else ui.LINE)
-        ui.card(surface, rect, fill, ui.INK, 4, rect.h // 2)
-        color = ui.WHITE if armed else ui.INK
-        ui.text(surface, label, "bold", 42, color, rect.center, "center", alpha=255 if usable else 110)
+        fill = ui.LOSS if armed else (ui.CREAM if usable else ui.CREAM_DARK)
+        ui.panel(surface, rect, fill, ui.INK, depth=3 if usable else 0, side=ui.shade(fill, 0.7), chamfer=3,
+                 shadow=False)
+        ui.text(surface, label, rect.center, 2, ui.WHITE if armed else (ui.INK if usable else ui.GREY), "center", True)
 
 
 def draw_rotate(surface, app) -> None:
     """Shown on a phone held upright: the game is made for a sideways screen."""
-    surface.fill(ui.PAPER)
+    scenery.draw(surface, "sunset", app.clock, sun=False)
     t = app.scene_time
-    turn = 90 * (0.5 - 0.5 * math.cos(t * 2.2))          # the phone turns back and forth
-    phone = pygame.Surface((260, 460), pygame.SRCALPHA)
-    pygame.draw.rect(phone, ui.INK, phone.get_rect(), border_radius=40)
-    pygame.draw.rect(phone, ui.WHITE, phone.get_rect().inflate(-36, -90), border_radius=12)
-    pygame.draw.circle(phone, ui.WHITE, (130, 430), 12)
+    turn = 90 * (0.5 - 0.5 * math.cos(t * 2.2))
+    phone = pygame.Surface((70, 120), pygame.SRCALPHA)
+    ui.panel(phone, phone.get_rect(), ui.INK, ui.GOLD, chamfer=8, shadow=False, light=ui.GREY_DARK, dark=ui.INK)
+    phone.fill(ui.CREAM, (8, 14, 54, 88))
     turned = pygame.transform.rotate(phone, -turn)
-    surface.blit(turned, turned.get_rect(center=(ui.W // 2, 330)))
-    ui.text(surface, TEXT["rotate_1"], "display", 170, ui.INK, (ui.W // 2, 660), "center")
-    ui.text(surface, TEXT["rotate_2"], "display", 170, ui.INK, (ui.W // 2, 830), "center")
-    ui.text(surface, TEXT["rotate_skip"], "bold", 60, ui.INK, (ui.W // 2, 990), "center")
+    surface.blit(turned, turned.get_rect(center=(W // 2, 100)))
+    ui.text(surface, TEXT["rotate_1"], (W // 2, 200), 5, ui.WHITE, "center", True, outline=ui.INK, depth=3,
+            depth_color=ui.GOLD_DARK)
+    ui.text(surface, TEXT["rotate_2"], (W // 2, 252), 5, ui.WHITE, "center", True, outline=ui.INK, depth=3,
+            depth_color=ui.GOLD_DARK)
+    ui.prompt(surface, TEXT["rotate_skip"], (W // 2, 320), t)

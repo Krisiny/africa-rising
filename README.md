@@ -129,19 +129,24 @@ shows the same list on screen instead of starting if something is wrong.
 - `python make_content.py --force` rebuilds content.xlsx from the original
   data. Without `--force` it never overwrites your edited file.
 
-## Adding sounds, music, flags and fonts
+## The look
+
+The game is pixel art: everything is drawn on a small 640 x 360 canvas and
+scaled up without smoothing (3 times on a 1920 x 1080 projector), so letters
+and edges stay sharp and even a slow laptop runs it smoothly. The letters are
+a hand-made pixel font in `game/font.py`; the animated savanna backgrounds
+are drawn in `game/scenery.py`, the 3D board and die in `game/board.py`.
+No photos or font files are needed. (The old background photos and fonts are
+kept in `extras/` in case you want them back.)
+
+## Adding sounds, music and photos
 
 Everything in `assets/` is optional; the game runs without it.
 
-- `assets/backgrounds/`: full-screen photos, one per screen: `title.jpg`,
-  `howto.jpg`, `mode.jpg` (game style), `country.jpg` (singleplayer country
-  choice), `sound.jpg` (sound check), `board.jpg`, `event.jpg` (question
-  card) and `reveal.jpg` (answer). Replace any of them with another photo;
-  other sizes are cropped to fill the screen. A missing photo just means a
-  plain background on that screen.
 - `assets/images/`: `sound.png` (the speaker on the sound check screen) and
-  the credits photos `kristof.jpg` and `andrej.jpg`. The credits list (photo
-  and the text under it) is `credits` in the TEXT dictionary in config.py.
+  the credits photos `andrej.jpg`, `manager.jpg` and `kristof.jpg`. The
+  credits (photo and the text under it, one list per row) are `credits` in
+  the TEXT dictionary in config.py.
 
 - `assets/sounds/`: dice.wav, step.wav, good.wav, bad.wav, best.wav, tick.wav,
   win.wav, select.wav (a country is chosen in singleplayer) (.ogg also works). Missing sounds are replaced by simple beeps.
@@ -154,10 +159,6 @@ Everything in `assets/` is optional; the game runs without it.
   plus `title` for the title and final screens, as .ogg, .wav or .mp3, e.g.
   `KE.ogg`. Drop the files in; nothing else to change. Each team's loop plays
   quietly during its turn (volume: MUSIC_VOLUME in config.py).
-- `assets/flags/`: NG.png and so on, shown next to the country names.
-- `assets/fonts/`: Big Shoulders Display and Atkinson Hyperlegible are
-  included (SIL Open Font License, see the OFL files). Without them the game
-  uses Segoe UI or Arial.
 
 ## Files the game writes
 
@@ -187,8 +188,10 @@ is in `content.xlsx`. Translate those two and the game is translated.
 | `game/simulate.py` | The `--simulate` test |
 | `game/app.py` | Window, screens order, keys and timer |
 | `game/screens.py` | Drawing of every screen |
-| `game/board.py` | Board layout, tokens and scoreboard |
-| `game/ui.py` | Colors, fonts, text, buttons and effects |
+| `game/board.py` | The 3D board, pawns, the 3D die and the scoreboard |
+| `game/scenery.py` | The animated savanna backgrounds |
+| `game/font.py` | The pixel font |
+| `game/ui.py` | Colours, text, panels, 3D buttons, pixel icons, pawns and particles |
 | `game/audio.py` | Sounds and music |
 | `game/mascot.py` | The lion (singleplayer end screen) and the hippo with headphones (sound check) |
 | `game/webstore.py` | Keeps the autosave in the browser (web version) |
