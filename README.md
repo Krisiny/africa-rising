@@ -73,14 +73,17 @@ to the .exe, so they can still be edited or swapped there.
 After "How to play" the game asks for a game style:
 
 - **1 = Singleplayer**: pick one country (keys 1 to 5), then play
-  SINGLE_ROUNDS turns (6, set in config.py) with just that country. The end
+  SINGLE_ROUNDS turns (8, set in config.py) with just that country. The end
   screen shows "Your final progress": the GDP growth counting up and a bar
   that fills green to the right (gain) or red to the left (loss).
   A cartoon lion (game/mascot.py) reacts as the number counts up: it gets
   fatter and more surprised with gains, floats like a balloon above +5% and
   fills the screen at the maximum; with losses it gets thin and sad, and at
   -5% or lower only its skeleton is left.
-- **2 = Multiplayer**: the classroom game with all teams, ROUNDS rounds (3).
+- **2 = Multiplayer**: the classroom game with all teams, ROUNDS rounds (8).
+
+Every question has a 40-second timer (TIMER_SECONDS in config.py; 0 turns it off).
+The answers are shown in a new random order every time.
 
 Both end with the credits screen.
 
@@ -125,19 +128,24 @@ shows the same list on screen instead of starting if something is wrong.
 
 - Values are GDP changes in whole percentage points (+2, 0, -1).
 - The best option is the one with the highest value; ties all count as best.
-- The number of tiles on the board equals the number of events (4 to 12).
+- The board has 8 tiles. With more events than that (there are 16), the game deals 8 of
+  them onto the tiles at random before every turn, and only events the team whose turn it
+  is has not had yet, so nobody gets the same question twice in one game. The tiles flip
+  over to show the new events.
 - `python make_content.py --force` rebuilds content.xlsx from the original
-  data. Without `--force` it never overwrites your edited file.
+  data (only the first 8 events!). Without `--force` it never overwrites your
+  edited file, so don't use `--force` unless you want to start over.
 
 ## The look
 
-The game is pixel art: everything is drawn on a small 640 x 360 canvas and
-scaled up without smoothing (3 times on a 1920 x 1080 projector), so letters
-and edges stay sharp and even a slow laptop runs it smoothly. The letters are
-a hand-made pixel font in `game/font.py`; the animated savanna backgrounds
-are drawn in `game/scenery.py`, the 3D board and die in `game/board.py`.
-No photos or font files are needed. (The old background photos and fonts are
-kept in `extras/` in case you want them back.)
+Everything is drawn smooth, at 1920 x 1080 (1280 x 720 on phones and tablets).
+Positions are planned on a 640 x 360 grid and `game/gfx.py` turns them into real
+pixels with anti-aliased edges and round corners. Detailed things (icons,
+outlined text, coins, the die) are drawn at double size and scaled down, then
+kept, and parts of a screen that stand still are combined into one picture, so
+the browser version stays smooth. The animated savanna is in `game/scenery.py`,
+the 3D board and die in `game/board.py`. (The old background photos are kept in
+`extras/` in case you want them back.)
 
 ## Adding sounds, music and photos
 
@@ -190,7 +198,7 @@ is in `content.xlsx`. Translate those two and the game is translated.
 | `game/screens.py` | Drawing of every screen |
 | `game/board.py` | The 3D board, pawns, the 3D die and the scoreboard |
 | `game/scenery.py` | The animated savanna backgrounds |
-| `game/font.py` | The pixel font |
+| `game/gfx.py` | Smooth drawing on the high-resolution canvas |
 | `game/ui.py` | Colours, text, panels, 3D buttons, pixel icons, pawns and particles |
 | `game/audio.py` | Sounds and music |
 | `game/mascot.py` | The lion (singleplayer end screen) and the hippo with headphones (sound check) |
