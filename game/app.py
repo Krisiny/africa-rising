@@ -107,6 +107,7 @@ class App:
         self.layout = None
         self.shown_scores: dict[str, float] = {}
         self.buttons = []
+        self.order = [0, 1, 2]            # shown order of the options (shuffled for every question)
         self.mover = None
         self.die_face = 1
         self.timer_left = 0.0
@@ -249,6 +250,9 @@ class App:
             self.set_scene("rolling")
 
     def open_event(self) -> None:
+        event = self.state.current_event
+        count = len(event.options) if event else 3
+        self.order = random.sample(range(count), count)    # the answers in a new random order
         self.timer_left = float(config.TIMER_SECONDS)
         self.paused = False
         self.set_scene("event")
@@ -472,7 +476,7 @@ class App:
     def _tap_event(self, pos) -> None:
         for i, button in enumerate(self.buttons):
             if button.hit(pos):
-                self.choose(i)
+                self.choose(self.order[i])
                 return
 
     def _tap_final(self, pos) -> None:
@@ -540,7 +544,7 @@ class App:
 
     def _key_event(self, key) -> None:
         if DIGITS.get(key, 0) in (1, 2, 3):
-            self.choose(DIGITS[key] - 1)
+            self.choose(self.order[DIGITS[key] - 1])
         elif key == pygame.K_p and config.TIMER_SECONDS > 0:
             self.paused = not self.paused
 

@@ -63,7 +63,7 @@ TEXT = {
     "names_join": " and ",
     "best_moves": "{best} of {turns} best moves",
     "place": "{place}.",
-    "play_again": "Press space to play again or Esc to quit.",
+    "play_again": "Press space to play again or Esc to quit",
     "final_continue": "Press space to continue",
     "download_log": "Press L to download the game log",
     "log_downloaded": "Game log downloaded",
@@ -86,9 +86,10 @@ TEXT = {
     "sound_continue": "Press space to play",
 
     # Credits after the final results: (photo in assets/images/, text under it)
+    # one list per row, from top to bottom
     "credits": [
-        ("kristof.jpg", "The Programmer"),
-        ("andrej.jpg", "The CEO"),
+        [("andrej.jpg", "The CEO")],
+        [("manager.jpg", "The Manager"), ("kristof.jpg", "The Programmer")],
     ],
 
     # Touch screens: these replace the keyboard texts once the screen is tapped

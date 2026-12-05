@@ -368,7 +368,7 @@ def _draw_options_and_card(surface, app, event, country, x: int, width: int, top
     bw = (width - 2 * 30) // 3
     bh = max(ui.Button.height_for(o, bw) for o in event.options)
     app.buttons = []
-    for i, option in enumerate(event.options):
+    for i, option in enumerate(_in_order(app, event.options)):
         button = ui.Button((x + i * (bw + 30), y, bw, bh), i + 1, option)
         button.draw(surface)
         app.buttons.append(button)
@@ -379,6 +379,16 @@ def _draw_options_and_card(surface, app, event, country, x: int, width: int, top
         ui.text(surface, country.name, "bold", 42, ui.INK, (x, y))
         for i, fact in enumerate(country.card):
             ui.text(surface, fact, "text", 38, ui.INK, (x, y + 58 + i * 48))
+
+
+def _shown_order(app, options) -> list[int]:
+    """The option numbers in the order they are shown (shuffled for every question)."""
+    order = list(getattr(app, "order", []))
+    return order if sorted(order) == list(range(len(options))) else list(range(len(options)))
+
+
+def _in_order(app, options) -> list[str]:
+    return [options[i] for i in _shown_order(app, options)]
 
 
 # ----- Reveal ----------------------------------------------------------------------
@@ -417,8 +427,9 @@ def draw_reveal(surface, app) -> None:
     # all three options with their values for this country
     y = REVEAL.y + 590
     col_w = width // 3
-    for i, option in enumerate(event.options):
-        cx = x + i * col_w
+    for slot, i in enumerate(_shown_order(app, event.options)):
+        option = event.options[i]
+        cx = x + slot * col_w
         lines = ui.wrap(option, "text", 38, col_w - 40)[:2]
         for k, line in enumerate(lines):
             ui.text(surface, line, "text", 38, ui.INK, (cx, y + k * 44))
@@ -599,20 +610,26 @@ def draw_credits(surface, app) -> None:
 
 def _credits_static(surface, app) -> None:
     surface.fill(ui.WHITE)
-    people = TEXT["credits"]
-    photo_h, gap = 620, 160
-    pictures = [ui.image(file, photo_h) for file, _role in people]
-    widths = [p.get_width() if p else photo_h * 3 // 4 for p in pictures]
-    x = (ui.W - sum(widths) - gap * (len(people) - 1)) // 2
-    for (file, role), picture, width in zip(people, pictures, widths):
-        frame = pygame.Rect(x, 80, width, photo_h)
-        if picture is not None:
-            surface.blit(picture, frame)
-        else:
-            ui.card(surface, frame, ui.LINE, None)
-        pygame.draw.rect(surface, ui.INK, frame, 5)
-        ui.text(surface, role, "display", 84, ui.INK, (frame.centerx, frame.bottom + 30), "midtop")
-        x += width + gap
+    rows = TEXT["credits"]
+    if rows and isinstance(rows[0], tuple):           # an old flat list: one row
+        rows = [rows]
+    photo_h, gap, label = 330, 260, 60
+    row_h = photo_h + 20 + label + 30
+    y = max(30, (930 - row_h * len(rows)) // 2)
+    for people in rows:
+        pictures = [ui.image(file, photo_h) for file, _role in people]
+        widths = [p.get_width() if p else photo_h * 3 // 4 for p in pictures]
+        x = (ui.W - sum(widths) - gap * (len(people) - 1)) // 2
+        for (file, role), picture, width in zip(people, pictures, widths):
+            frame = pygame.Rect(x, y, width, photo_h)
+            if picture is not None:
+                surface.blit(picture, frame)
+            else:
+                ui.card(surface, frame, ui.LINE, None)
+            pygame.draw.rect(surface, ui.INK, frame, 5)
+            ui.text(surface, role, "display", label, ui.INK, (frame.centerx, frame.bottom + 16), "midtop")
+            x += width + gap
+        y += row_h
 
 
 # ----- Overlays ----------------------------------------------------------------------
