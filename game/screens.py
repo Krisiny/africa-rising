@@ -189,13 +189,13 @@ def _howto_static(surface, app) -> None:
     box = pygame.Rect(40, 18, 560, 290)
     ui.panel(surface, box, ui.CREAM, depth=4)
     ui.kente(surface, (box.x + 1, box.y + 1, box.w - 2, 8))
-    ui.text(surface, TEXT["how_title"], (box.centerx, box.y + 30), 4, ui.GOLD, "center", True,
+    ui.text(surface, TEXT["how_title"], (box.centerx, box.y + 32), 4, ui.GOLD, "center", True,
             outline=ui.INK, depth=3, depth_color=ui.GOLD_DARK)
     steps = [TEXT["how_step_1"],
              TEXT["how_step_2"].format(seconds=config.TIMER_SECONDS) if config.TIMER_SECONDS > 0
              else TEXT["how_step_2_no_timer"],
              TEXT["how_step_3"].format(rounds=config.ROUNDS)]
-    y = box.y + 56
+    y = box.y + 66
     for number, (step, icon) in enumerate(zip(steps, ("die", "card", "chart")), start=1):
         badge = pygame.Rect(box.x + 18, y, 22, 22)
         ui.panel(surface, badge, ui.INK, None, chamfer=2, shadow=False, light=ui.GREY_DARK, dark=ui.INK)
@@ -319,7 +319,7 @@ def _draw_die(surface, app, t: float) -> None:
     state = app.state
     value = state.last_roll or 1
     seed = len(state.history)
-    size = 9
+    size = 11
     if app.scene == "rolling":
         k = min(1.0, t / ui.secs(app.TUMBLE))
         angles = board.die_angles(value, 1 - ui.ease_out(k), seed)
@@ -329,7 +329,7 @@ def _draw_die(surface, app, t: float) -> None:
         height = 0
     shadow_w = max(8, round(20 - height / 3))
     gfx.fellipse(surface, (0x1E, 0x3A, 0x22), x, y + 3, shadow_w, 6)
-    board.draw_die(surface, (x, y - 12 - height), size, angles)
+    board.draw_die(surface, (x, y - 0.87 * size - 2 - height), size, angles)
 
 
 def _score_popup(surface, app, t: float) -> None:
@@ -440,6 +440,7 @@ def _in_order(app, options) -> list[str]:
 # ----- Reveal ----------------------------------------------------------------------
 
 REVEAL_NUMBER = (320, 116)
+_ray_layer = None
 
 
 def draw_reveal(surface, app) -> None:
@@ -456,10 +457,12 @@ def draw_reveal(surface, app) -> None:
 
     # a soft, turning sunburst in green (growth), red (a drop) or grey (no change)
     cx, cy = REVEAL_NUMBER
-    glow = gfx.surface((W, H))
-    ui.rays(glow, (cx, cy), 430, (*ui.shade(main, 1.35), 70), t * 0.3, 14)
-    ui.rays(glow, (cx, cy), 430, (*ui.shade(main, 1.6), 40), -t * 0.2 + 0.11, 14)
-    surface.blit(glow, (0, 0))
+    global _ray_layer
+    if _ray_layer is None or _ray_layer.get_size() != surface.get_size():
+        _ray_layer = gfx.surface((W, H))
+    _ray_layer.fill((0, 0, 0, 0))
+    ui.rays(_ray_layer, (cx, cy), 430, (*ui.shade(main, 1.4), 80), t * 0.3, 14)
+    surface.blit(_ray_layer, (0, 0))
     _medallion(surface, (cx, cy), 64, main, dark, t)
     app.fx.draw(surface)
 
@@ -842,7 +845,7 @@ def _credits_static(surface, app) -> None:
     y = 16
     for people in rows:
         pictures = [ui.image(file, photo_h) for file, _role in people]
-        widths = [p.get_width() if p else photo_h * 3 // 4 for p in pictures]
+        widths = [round(gfx.size_of(p)[0]) if p else photo_h * 3 // 4 for p in pictures]
         x = (W - sum(widths) - gap * (len(people) - 1)) // 2
         for (file, role), picture, width in zip(people, pictures, widths):
             frame = pygame.Rect(x, y, width, photo_h)

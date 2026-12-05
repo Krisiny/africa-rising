@@ -55,7 +55,7 @@ _TEXT_CACHE_MAX = 700
 def init(assets_dir: Path) -> None:
     global _assets
     _assets = Path(assets_dir)
-    for cache in (_fonts, _text_cache, _image_cache, _icon_cache, _pawn_cache, _shadow_cache):
+    for cache in (_fonts, _text_cache, _image_cache, _icon_cache, _pawn_cache, _shadow_cache, _panel_cache):
         cache.clear()
     folder = _assets / "fonts"
     _font_files.clear()
@@ -323,11 +323,31 @@ def soft_shadow(surface, rect, radius: float, offset=(2, 3), strength: int = 70)
     gfx.blit(surface, layer, (r.x - 3 + offset[0], r.y - 3 + offset[1]))
 
 
+_panel_cache: dict = {}
+
+
 def panel(surface, rect, fill=CREAM, border=INK, depth: float = 0, side=None, chamfer: float = 3,
           shadow: bool = True, light=None, dark=None, radius: float | None = None) -> pygame.Rect:
     """A round-cornered panel with a thin outline, a soft shadow, a light top
-    edge and a darker bottom edge. `depth` makes it a 3D slab."""
+    edge and a darker bottom edge. `depth` makes it a 3D slab. Each look is
+    drawn once and then reused (fast)."""
     rect = pygame.Rect(rect)
+    key = (rect.w, rect.h, rgb(fill), border and rgb(border), depth, side and rgb(side), chamfer, shadow,
+           light and rgb(light), dark and rgb(dark), radius)
+    sprite = _panel_cache.get(key)
+    if sprite is None:
+        sprite = gfx.surface((rect.w + 12, rect.h + depth + 12))
+        _panel_raw(sprite, pygame.Rect(4, 4, rect.w, rect.h), fill, border, depth, side, chamfer, shadow,
+                   light, dark, radius)
+        sprite = prep(sprite)
+        if len(_panel_cache) > 400:
+            _panel_cache.clear()
+        _panel_cache[key] = sprite
+    gfx.blit(surface, sprite, (rect.x - 4, rect.y - 4))
+    return rect
+
+
+def _panel_raw(surface, rect, fill, border, depth, side, chamfer, shadow, light, dark, radius) -> None:
     rad = radius if radius is not None else max(3.0, chamfer * 2.2)
     rad = min(rad, rect.h / 2, rect.w / 2)
     if shadow:
@@ -348,7 +368,6 @@ def panel(surface, rect, fill=CREAM, border=INK, depth: float = 0, side=None, ch
     gfx.rect(surface, dark or shade(fill, 0.86), inner, 0, irad)
     gfx.rect(surface, light or shade(fill, 1.3), pygame.Rect(inner.x, inner.y, inner.w, inner.h - 2), 0, irad)
     gfx.rect(surface, fill, pygame.Rect(inner.x, inner.y + 1, inner.w, inner.h - 3), 0, irad)
-    return rect
 
 
 def card(surface, rect, fill=CREAM, border=INK, *_args, **_kw) -> None:
