@@ -762,6 +762,9 @@ class App:
         """One frame: keys, time, drawing. Never lets an error escape."""
         try:
             for event in pygame.event.get():
+                if WEB and event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP, pygame.FINGERDOWN,
+                                          pygame.FINGERUP, pygame.WINDOWFOCUSLOST, pygame.WINDOWLEAVE):
+                    _note_event(event)
                 self.handle(event)
             dt = min(MAX_DT, dt)
             if dt < 0.05:          # even out small timing jitter, so movement looks steady
@@ -834,6 +837,19 @@ def _note_speed(fps: float, ms: float) -> None:
     try:
         import platform
         platform.window.arSpeed = f"{fps:.0f} fps, {ms:.1f} ms per frame"
+    except Exception:
+        pass
+
+
+_events: list = []
+
+
+def _note_event(event) -> None:
+    try:
+        import platform
+        _events.append(f"{pygame.event.event_name(event.type)}{getattr(event, 'pos', '')}")
+        del _events[:-10]
+        platform.window.arEvents = " | ".join(_events)
     except Exception:
         pass
 
