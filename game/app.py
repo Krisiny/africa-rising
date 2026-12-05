@@ -79,6 +79,8 @@ class App:
 
         pre_init()
         pygame.init()
+        if WEB and touch_screen():
+            gfx.S = 2             # phones and tablets: a lighter canvas (1280 x 720), still smooth
         self.screen = gfx.surface((ui.W, ui.H), alpha=False) if headless else _open_display(windowed)
         ui.init(ROOT / "assets")
         self.audio = Audio(ROOT / "assets", config.SOUND_ON, config.MUSIC_VOLUME)
@@ -737,7 +739,10 @@ class App:
         try:
             for event in pygame.event.get():
                 self.handle(event)
-            self.update(min(MAX_DT, dt))
+            dt = min(MAX_DT, dt)
+            if dt < 0.05:          # even out small timing jitter, so movement looks steady
+                dt = self._dt = 0.5 * dt + 0.5 * getattr(self, "_dt", dt)
+            self.update(dt)
             self.draw(self.screen)
             pygame.display.flip()
         except Exception:

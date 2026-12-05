@@ -123,9 +123,7 @@ def _ell(surface, color, e: _E, width: float = 0) -> None:
 
 
 def _arc(surface, color, e: _E, a0, a1, width) -> None:
-    r = pygame.Rect(0, 0, max(2, int(e.w * gfx.S)), max(2, int(e.h * gfx.S)))
-    r.center = (int(e.cx * gfx.S), int(e.cy * gfx.S))
-    pygame.draw.arc(surface, color, r, a0, a1, max(1, int(width * gfx.S)))
+    gfx.farc(surface, color, e.cx, e.cy, e.w, e.h, a0, a1, width)
 
 
 def _box(surface, color, e: _E, radius: float = 0, width: float = 0) -> None:

@@ -277,46 +277,81 @@ def die_angles(value: int, spin: float = 0.0, seed: int = 0) -> tuple[float, flo
             (seed % 4) * math.pi / 2 + spin * 2 * math.pi * turns[2])
 
 
+DIE_LIGHT = (0xFF, 0xFB, 0xF2)
+DIE_DARK = (0xCF, 0xBE, 0xA3)
+DIE_EDGE = (0xB8, 0xA5, 0x88)
+PIP = (0x2A, 0x1E, 0x2A)
+PIP_ONE = (0xD2, 0x33, 0x33)
+
+
+def _mix(a, b, k):
+    k = min(1.0, max(0.0, k))
+    return tuple(round(a[i] + (b[i] - a[i]) * k) for i in range(3))
+
+
+def _rounded_square(h: float, r: float, steps: int = 5):
+    """Points (u, v) of a square with round corners, in face coordinates."""
+    pts = []
+    for cu, cv, a0 in ((h - r, h - r, 0), (-(h - r), h - r, 90), (-(h - r), -(h - r), 180), (h - r, -(h - r), 270)):
+        for i in range(steps + 1):
+            a = math.radians(a0 + 90 * i / steps)
+            pts.append((cu + math.cos(a) * r, cv + math.sin(a) * r))
+    return pts
+
+
+_FACE_SHAPE = _rounded_square(0.84, 0.3)
+_FACE_INNER = _rounded_square(0.66, 0.24)
+_PIP_SHAPE = [(math.cos(2 * math.pi * i / 14) * 0.19, math.sin(2 * math.pi * i / 14) * 0.19) for i in range(14)]
+
+
 def draw_die(surface, center, size: float, angles) -> None:
-    """A 3D die (half edge `size`) whose centre is at `center`."""
+    """A 3D die with rounded edges (half edge `size`) whose centre is at `center`."""
     cx, cy = center
     rx, rz, yaw = angles
     lx, ly, lz = LIGHT
     ln = math.sqrt(lx * lx + ly * ly + lz * lz)
+
+    def proj(q):
+        x, y, _z = _rot(q, rx, rz, yaw)
+        return (cx + x * size, cy - y * size)
+
+    # the body: the outline of a cube with rounded corners
+    rb = 0.3
+    corners = [proj((sx * (1 - rb), sy * (1 - rb), sz * (1 - rb)))
+               for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
+    hull = _hull(corners)
+    for color, extra in ((ui.INK, 0.9), (DIE_EDGE, 0.0)):
+        gfx.polygon(surface, color, hull)
+        gfx.lines(surface, color, True, hull, 2 * rb * size + extra)
+        for q in hull:
+            gfx.circle(surface, color, q, rb * size + extra / 2)
+
     faces = []
     for value, (n, u, v) in _FACES.items():
         nx, ny, nz = _rot(n, rx, rz, yaw)
-        if nz <= 0.02:
+        if nz <= 0.03:
             continue
-        corners = []
-        for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-            q = [n[i] + 0.96 * (su * u[i] + sv * v[i]) for i in range(3)]
-            x, y, z = _rot(q, rx, rz, yaw)
-            corners.append((cx + x * size, cy - y * size))
         light = (nx * lx + ny * ly + nz * lz) / ln
-        tone = DIE_SHADES[max(0, min(3, int((light + 0.35) * 3)))]
-        faces.append((nz, value, n, u, v, corners, tone))
+        faces.append((nz, value, n, u, v, light))
     faces.sort()
-    # rounded edges: the outline is a little bigger than the faces
-    outline = []
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            for sz in (-1, 1):
-                x, y, _z = _rot((sx, sy, sz), rx, rz, yaw)
-                outline.append((cx + x * size, cy - y * size))
-    hull = _hull(outline)
-    gfx.polygon(surface, ui.INK, [(cx + (x - cx) * 1.08, cy + (y - cy) * 1.08) for x, y in hull])
-    for nz, value, n, u, v, corners, tone in faces:
-        gfx.polygon(surface, tone, corners)
-        if nz < 0.2:
+    for nz, value, n, u, v, light in faces:
+        def at(pu, pv, lift=1.0):
+            return proj([n[i] * lift + pu * u[i] + pv * v[i] for i in range(3)])
+        tone = _mix(DIE_DARK, DIE_LIGHT, (light + 0.25) / 1.15)
+        edge = _mix(DIE_EDGE, tone, 0.45)
+        gfx.polygon(surface, edge, [at(pu, pv) for pu, pv in _FACE_SHAPE])
+        gfx.polygon(surface, tone, [at(pu * 0.94, pv * 0.94) for pu, pv in _FACE_SHAPE])
+        gfx.polygon(surface, _mix(tone, (255, 255, 255), 0.25 * max(0.0, light)),
+                    [at(pu - 0.05, pv + 0.05) for pu, pv in _FACE_INNER])
+        if nz < 0.12:
             continue
-        r = max(0.6, size * 0.16 * min(1.0, nz + 0.25))
+        pip = PIP_ONE if value == 1 else PIP
         for pu, pv in _PIPS[value]:
-            q = [n[i] + 0.52 * (pu * u[i] + pv * v[i]) for i in range(3)]
-            x, y, _z = _rot(q, rx, rz, yaw)
-            px, py = cx + x * size, cy - y * size
-            gfx.fellipse(surface, ui.LOSS if value == 1 else ui.INK, px, py, 2 * r * (0.6 + 0.4 * abs(nz) ** 0.5) * 1.15,
-                         2 * r * (0.45 + 0.55 * nz))
+            ou, ov = 0.5 * pu, 0.5 * pv
+            gfx.polygon(surface, _mix(tone, PIP, 0.35), [at(ou + a * 1.25, ov + b * 1.25) for a, b in _PIP_SHAPE])
+            gfx.polygon(surface, pip, [at(ou + a, ov + b) for a, b in _PIP_SHAPE])
+            gfx.polygon(surface, _mix(pip, (255, 255, 255), 0.35),
+                        [at(ou + a * 0.35 + 0.05, ov + b * 0.35 - 0.06) for a, b in _PIP_SHAPE])
 
 
 def _hull(points):

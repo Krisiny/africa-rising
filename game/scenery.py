@@ -137,7 +137,7 @@ def _build(kind: str) -> dict:
     front = gfx.surface((LOOP, H - FRONT_TOP))
     ridge = _ridge(rng, H - 34, [5, 3, 2])
     _hill(front, ridge, FRONT_TOP, p["front"])
-    for x in range(0, LOOP, 7):
+    for x in range(50, LOOP - 50, 7):
         if rng.random() < 0.06:
             _acacia(front, x, ridge[x] + 3 - FRONT_TOP, rng.uniform(1.6, 2.2), p.get("front_tree", p["front"]),
                     p.get("trunk", p["front"]))

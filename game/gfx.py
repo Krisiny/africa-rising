@@ -14,7 +14,7 @@ import sys
 import pygame
 
 W, H = 640, 360                                 # layout units
-S = 2 if sys.platform == "emscripten" else 3    # real pixels per layout unit
+S = 3                                           # real pixels per layout unit (2 on phones, see app.py)
 
 
 def p(v: float) -> int:
@@ -121,17 +121,43 @@ def circle(surf, color, center, radius: float, width: float = 0) -> None:
 
 
 def ellipse(surf, color, rect, width: float = 0) -> None:
-    r = R(rect)
-    if r.w < 1 or r.h < 1:
-        return
-    pygame.draw.ellipse(surf, color, r, 0 if width <= 0 else max(1, p(width)))
+    r = pygame.Rect(rect)
+    fellipse(surf, color, r.centerx, r.centery, r.w, r.h, width)
+
+
+def _ellipse_points(cx, cy, rx, ry, a0=0.0, a1=2 * math.pi):
+    """Points (real pixels) along an ellipse given in real pixels."""
+    n = max(12, min(96, int((rx + ry) * abs(a1 - a0) / 5)))
+    return [(cx + math.cos(a0 + (a1 - a0) * i / n) * rx, cy - math.sin(a0 + (a1 - a0) * i / n) * ry)
+            for i in range(n + 1)]
 
 
 def fellipse(surf, color, cx: float, cy: float, w: float, h: float, width: float = 0) -> None:
-    """Ellipse from a (fractional) centre and size in layout units."""
-    r = pygame.Rect(0, 0, max(1, round(w * S)), max(1, round(h * S)))
-    r.center = (round(cx * S), round(cy * S))
-    pygame.draw.ellipse(surf, color, r, 0 if width <= 0 else max(1, p(width)))
+    """A smooth ellipse from a (fractional) centre and size in layout units."""
+    rx, ry = w * S / 2, h * S / 2
+    if rx < 0.5 or ry < 0.5:
+        return
+    if abs(rx - ry) < 0.01 and width <= 0:
+        try:
+            pygame.draw.aacircle(surf, color, (round(cx * S), round(cy * S)), max(1, round(rx)))
+            return
+        except TypeError:
+            pass
+    pts = _ellipse_points(cx * S, cy * S, rx, ry)[:-1]
+    if width <= 0:
+        pygame.draw.polygon(surf, color, pts)
+        pygame.draw.aalines(surf, color, True, pts)
+    else:
+        _thick(surf, color, pts + [pts[0]], max(1, p(width)))
+
+
+def farc(surf, color, cx: float, cy: float, w: float, h: float, start: float, stop: float,
+         width: float = 1) -> None:
+    """A smooth arc of an ellipse (angles like pygame.draw.arc)."""
+    if stop < start:
+        stop += 2 * math.pi
+    pts = _ellipse_points(cx * S, cy * S, w * S / 2, h * S / 2, start, stop)
+    _thick(surf, color, pts, max(1, p(width)))
 
 
 def _thick(surf, color, pts, wpx: int) -> None:
@@ -143,7 +169,7 @@ def _thick(surf, color, pts, wpx: int) -> None:
             pygame.draw.aaline(surf, color, a, b, wpx)
         except TypeError:
             pygame.draw.line(surf, color, a, b, wpx)
-    if wpx >= 3:
+    if wpx >= 3 and len(pts) <= 24:
         for q in pts:
             try:
                 pygame.draw.aacircle(surf, color, q, wpx // 2)
@@ -163,10 +189,8 @@ def lines(surf, color, closed: bool, points, width: float = 1) -> None:
 
 
 def arc(surf, color, rect, start: float, stop: float, width: float = 1) -> None:
-    r = R(rect)
-    if r.w < 2 or r.h < 2:
-        return
-    pygame.draw.arc(surf, color, r, start, stop, max(1, p(width)))
+    r = pygame.Rect(rect)
+    farc(surf, color, r.centerx, r.centery, r.w, r.h, start, stop, width)
 
 
 # ----- Blitting and clipping ----------------------------------------------------------------

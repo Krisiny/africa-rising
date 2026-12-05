@@ -315,21 +315,27 @@ def _draw_tray(surface, layout) -> None:
 
 
 def _draw_die(surface, app, t: float) -> None:
+    """The die rolls in across the felt, bounces, tumbles and settles with the
+    number on top."""
     x, y = app.layout.middle
     state = app.state
     value = state.last_roll or 1
     seed = len(state.history)
-    size = 11
+    size = 12
+    height, dx, dy = 0.0, 0.0, 0.0
     if app.scene == "rolling":
         k = min(1.0, t / ui.secs(app.TUMBLE))
-        angles = board.die_angles(value, 1 - ui.ease_out(k), seed)
-        height = 30 * abs(math.sin(math.pi * 2.5 * k)) * (1 - k) ** 1.2
+        e = ui.ease_out(k)
+        angles = board.die_angles(value, 1 - e, seed)
+        height = 34 * abs(math.cos(math.pi * 2.5 * k)) * (1 - k) ** 1.4
+        dx, dy = -34 * (1 - e), -12 * (1 - e)
     else:
         angles = board.die_angles(value, 0, seed)
-        height = 0
-    shadow_w = max(8, round(20 - height / 3))
-    gfx.fellipse(surface, (0x1E, 0x3A, 0x22), x, y + 3, shadow_w, 6)
-    board.draw_die(surface, (x, y - 0.87 * size - 2 - height), size, angles)
+        if app.scene == "moving" and t < 0.25:            # a tiny wobble as it settles
+            angles = (angles[0] + 0.06 * math.sin(t * 40) * (1 - t / 0.25), angles[1], angles[2])
+    shadow_w = max(10, 30 - height / 2)
+    gfx.fellipse(surface, (0x24, 0x48, 0x2A), x + dx + 2, y + dy + 3, shadow_w, shadow_w * 0.42)
+    board.draw_die(surface, (x + dx, y + dy - 0.87 * size - 3 - height), size, angles)
 
 
 def _score_popup(surface, app, t: float) -> None:
