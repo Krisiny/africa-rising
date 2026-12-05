@@ -140,8 +140,15 @@ def draw_platform(surface, layout: BoardLayout) -> None:
         gfx.line(surface, WOOD_LINE if i % 2 else ui.shade(WOOD_TOP, 0.9), a, b, 0.7)
 
 
+FLIP_TIME = 0.5          # one tile turning over
+FLIP_STAGGER = 0.07      # the next tile starts a little later
+
+
 def draw_tiles(surface, layout: BoardLayout, content, highlight: int | None, landed: int | None,
-               t: float, press: dict | None = None, landed_time: float = 0.0) -> None:
+               t: float, press: dict | None = None, landed_time: float = 0.0,
+               events: list | None = None, flip=None, clock: float = 0.0) -> None:
+    """`events` is the event on each tile (tile 1 first). `flip` = (old event ids,
+    start time): every tile turns over like a card and shows its new event."""
     press = press or {}
     order = sorted(range(len(layout.cells) + 1), key=lambda i: _depth(layout, i))
     for i in order:
@@ -152,7 +159,17 @@ def draw_tiles(surface, layout: BoardLayout, content, highlight: int | None, lan
             continue
         number = i
         x, y = layout.points[number - 1]
-        event = content.event_at_tile(number)
+        event = events[number - 1] if events else content.event_at_tile(number)
+        squeeze = 1.0
+        if flip is not None:
+            p = (clock - flip[1] - (number - 1) * FLIP_STAGGER) / FLIP_TIME
+            if 0 < p < 1:
+                y -= 7 * math.sin(math.pi * p)          # the tile jumps up while it turns
+                squeeze = abs(math.cos(math.pi * p))
+                if p < 0.5:
+                    event = content.event_by_id(flip[0][number - 1])
+            elif p <= 0:
+                event = content.event_by_id(flip[0][number - 1])
         y += press.get(number, 0)
         if number == landed:
             rise = 5 * ui.ease_back(min(1.0, landed_time / 0.35))
@@ -164,8 +181,17 @@ def draw_tiles(surface, layout: BoardLayout, content, highlight: int | None, lan
         else:
             _block(surface, x, y, TILE_TOP, TILE_LEFT, TILE_RIGHT)
         name = ui.event_icon(event)
-        ui.draw_icon(surface, name, (x + 4, y - 1), 2 if name not in ("up", "down") else 1.5)
         ui.text(surface, str(number), (x - 28, y), 1, ui.INK, "center", True)
+        if squeeze < 0.999:
+            for icon_name, pos, sc in ((name, (x + 4, y - 1), 2 if name not in ("up", "down") else 1.5),
+                                       ("up" if event.kind == "good" else "down", (x + 30, y), 1)):
+                img = ui.icon(icon_name, sc)
+                w = max(1, round(img.get_width() * squeeze))
+                gfx.place(surface, pygame.transform.smoothscale(img, (w, img.get_height())), pos, "center")
+            if squeeze < 0.35:                          # a sparkle as it turns
+                gfx.circle(surface, ui.WHITE, (x + 4, y - 1), 3 * (1 - squeeze / 0.35))
+            continue
+        ui.draw_icon(surface, name, (x + 4, y - 1), 2 if name not in ("up", "down") else 1.5)
         ui.draw_icon(surface, "up" if event.kind == "good" else "down", (x + 30, y), 1)
 
 

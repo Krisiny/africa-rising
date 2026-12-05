@@ -25,6 +25,8 @@ Saving: persist() appends turns that can no longer be undone to game_log.csv
 
 from __future__ import annotations
 
+import random
+
 import csv
 import json
 import os
@@ -36,7 +38,7 @@ from game.content import Content, Event
 START = 0                  # position of the Start marker, just before tile 1
 DIE_SIDES = 6
 OPTIONS = 3                # every event has three options (0, 1 and 2 in code)
-SAVE_VERSION = 1
+SAVE_VERSION = 2              # 2: the board (which event is on which tile) is saved
 LOG_HEADER = ["round", "country", "event", "choice", "gdp_change", "best_move"]
 
 
@@ -103,6 +105,8 @@ class GameState:
         self.can_undo: bool = False             # True after a choice, until the next roll
         self.logged: int = 0                    # how many history records are in the log
         self.last_roll: int | None = None
+        # which event is on which tile (board[0] is tile 1); shuffled before every turn
+        self.board: list[str] = [content.event_at_tile(t).id for t in range(1, self.n_tiles + 1)]
 
     # ----- Looking at the game -------------------------------------------
 
@@ -120,7 +124,11 @@ class GameState:
         """The open event card in phase "choose", otherwise None."""
         if self.phase != "choose":
             return None
-        return self.content.event_at_tile(self.tile)
+        return self.event_at(self.tile)
+
+    def event_at(self, tile: int) -> Event:
+        """The event on a tile (1..n_tiles) right now."""
+        return self.content.event_by_id(self.board[tile - 1])
 
     @property
     def last_record(self) -> TurnRecord | None:
@@ -133,6 +141,21 @@ class GameState:
         return min(self.round, self.rounds)
 
     # ----- Playing --------------------------------------------------------
+
+    def shuffle_board(self, rng=None) -> list[str]:
+        """Put the events on the tiles in a new random order (before a roll).
+        Returns the old board."""
+        self._require("shuffle_board", "roll")
+        old = list(self.board)
+        (rng or random).shuffle(self.board)
+        return old
+
+    def _place(self, tile: int, event_id: str) -> None:
+        """Make sure `event_id` is on `tile` (it swaps places with the event there)."""
+        if event_id not in self.board:
+            raise ValueError(f"There is no event {event_id!r} on the board.")
+        i, j = tile - 1, self.board.index(event_id)
+        self.board[i], self.board[j] = self.board[j], self.board[i]
 
     def roll(self, value: int) -> list[int]:
         """Move the current team `value` tiles (1 to 6) and open the event there.
@@ -196,6 +219,7 @@ class GameState:
         self.round = record.round
         self.turn = self.codes.index(record.code)
         self.tile = record.tile
+        self._place(record.tile, record.event_id)     # the same event card as before
         self.last_roll = record.roll
         self.phase = "choose"
         self.can_undo = False
@@ -272,6 +296,7 @@ class GameState:
             "can_undo": self.can_undo,
             "logged": self.logged,
             "last_roll": self.last_roll,
+            "board": list(self.board),
         }
 
     @classmethod
@@ -302,6 +327,7 @@ class GameState:
         try:
             for saved in data["history"]:          # play every saved turn again
                 state.roll(saved["roll"])
+                state._place(state.tile, saved["event_id"])
                 state.choose(saved["choice"])
             if data["phase"] == "choose":          # the team had rolled but not chosen yet
                 state.roll(data["last_roll"])
@@ -311,6 +337,11 @@ class GameState:
                 state.end_now()
         except ValueError as error:
             raise ValueError(f"The saved game breaks the rules: {error}") from error
+
+        board = data["board"]
+        if not isinstance(board, list) or sorted(board) != sorted(state.board):
+            raise ValueError("The saved game has a board with other events.")
+        state.board = list(board)
 
         logged = data["logged"]
         if not _is_whole(logged) or not 0 <= logged <= len(state.final_records()):

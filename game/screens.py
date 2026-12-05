@@ -281,7 +281,9 @@ def draw_board_scene(surface, app, still: bool = False) -> None:
 
     board.draw_platform(surface, layout)
     _draw_tray(surface, layout)
-    board.draw_tiles(surface, layout, app.content, highlight, landed, clock, press, t)
+    events = [state.event_at(i) for i in range(1, state.n_tiles + 1)]
+    board.draw_tiles(surface, layout, app.content, highlight, landed, clock, press, t, events,
+                     None if still else app.flip, app.clock)
     hidden = mover["code"] if mover and app.scene == "moving" else None
     board.draw_tokens(surface, layout, app.content, positions, hidden,
                       current if app.scene in ("turn", "score") else None, clock)
@@ -290,7 +292,7 @@ def draw_board_scene(surface, app, still: bool = False) -> None:
                           app.scene_time, ui.secs(app.HOP))
     _draw_die(surface, app, t)
     if landed:
-        board.draw_label(surface, layout, landed, app.content.event_at_tile(landed), t)
+        board.draw_label(surface, layout, landed, state.event_at(landed), t)
     if not still:
         app.fx.draw(surface)
 

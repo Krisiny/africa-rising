@@ -125,6 +125,7 @@ class App:
         self.confetti = ui.Confetti([])
         self.backdrop = None
         self.clock = 0.0                  # seconds since the start (for the moving landscape)
+        self.flip = None                  # (old board, start time): the tiles flip to new events
         self.fx = ui.Particles()          # dust, sparks and coins
         self.counted_at = 0.0
         self.shake = 0.0                  # the screen shakes for a moment after a big loss
@@ -241,8 +242,14 @@ class App:
             self.content = self.all_content
             self.state = GameState(self.content, config.ROUNDS)
         self.shown_scores = dict(self.state.scores)
-        self.save()
+        self.reshuffle()
         self.set_scene("turn")
+
+    def reshuffle(self) -> None:
+        """New turn: the events move to new tiles, and the tiles flip over to show it."""
+        old = self.state.shuffle_board()
+        self.flip = (old, self.clock + 0.25)
+        self.save()
 
     def resume(self) -> None:
         self.content = self.saved_content
@@ -317,6 +324,7 @@ class App:
         if self.state.phase == "over":
             self.go_final()
         else:
+            self.reshuffle()
             self.set_scene("turn")
 
     def undo(self) -> None:
@@ -678,6 +686,14 @@ class App:
         self.shown_scores[code] = self.score_from + (self.state.scores[code] - self.score_from) * t
         if self.scene_time >= ui.secs(SCORE_ANIM + SCORE_HOLD):
             self.after_score()
+
+    def _update_turn(self, dt) -> None:
+        if self.flip is not None:
+            since = self.clock - self.flip[1]
+            if since >= 0 and since - dt < 0:
+                self.audio.play("select")          # the cards turn over
+            if since > 1.4:
+                self.flip = None
 
     def _update_country(self, dt) -> None:
         if self.player is not None and self.scene_time - self.picked_at >= ui.secs(PICK_HOLD):

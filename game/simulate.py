@@ -82,6 +82,8 @@ def _play_one(content: Content, rng: random.Random, c: Checker, folder: Path, nu
         code = state.current_team
         before = state.positions[code]
         value = rng.randint(1, 6)
+        old = state.shuffle_board(rng)
+        c.check(sorted(old) == sorted(state.board), f"{tag}: shuffling lost an event")
         path = state.roll(value)
         c.check(path == move(before, value, content.n_tiles), f"{tag}: wrong hop path")
         c.check(START not in path and state.positions[code] == path[-1], f"{tag}: bad landing")
@@ -127,7 +129,7 @@ def _play_one(content: Content, rng: random.Random, c: Checker, folder: Path, nu
 
 def _choose(state: GameState, rng: random.Random, c: Checker, tag: str) -> None:
     code, tile = state.current_team, state.tile
-    event = state.content.event_at_tile(tile)
+    event = state.event_at(tile)
     result = state.content.result(event.id, code)
     option = rng.randrange(3)
     score_before = state.scores[code]
