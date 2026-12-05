@@ -19,7 +19,7 @@ import math
 
 import pygame
 
-from game import ui
+from game import gfx, ui
 
 FUR = (0xE8, 0xA8, 0x3E)
 LIGHT = (0xF8, 0xDA, 0x98)       # belly and muzzle
@@ -29,6 +29,11 @@ OUTLINE = ui.INK
 BONE = (0xF4, 0xF0, 0xE4)
 DARK = ui.INK
 SHADOW = (0x2A, 0x10, 0x2C)
+
+def _f(v):
+    """Positions stay fractional here, so the drawing moves smoothly."""
+    return v
+
 
 FLOAT_FROM = 5                # % growth from which the lion floats like a balloon
 SKELETON_AT = -5              # % growth at or below which only bones are left
@@ -64,7 +69,7 @@ def draw_lion(surface, value: float, scale: float, t: float, home=(527, 312)) ->
 
     shadow_w = rx * 1.7 * (1 - 0.7 * floating)
     if shadow_w > 4:
-        pygame.draw.ellipse(surface, SHADOW, _rect(gx, gy, shadow_w, 7))
+        _ell(surface, SHADOW, _rect(gx, gy, shadow_w, 7))
     if floating > 0:
         _balloon_string(surface, cx, cy + ry, t)
     _tail(surface, cx + rx * 0.92, cy - ry * 0.15, rx, loss)
@@ -73,64 +78,92 @@ def draw_lion(surface, value: float, scale: float, t: float, home=(527, 312)) ->
         _leg(surface, cx + rx * dx, cy + ry * 0.35, cy + ry * 0.75 + LEG, lw)
 
     body = _rect(cx, cy, rx * 2, ry * 2)
-    pygame.draw.ellipse(surface, OUTLINE, body.inflate(2, 2))
-    pygame.draw.ellipse(surface, FUR, body)
-    pygame.draw.ellipse(surface, ui.shade(FUR, 0.85), _rect(cx + rx * 0.1, cy + ry * 0.12, rx * 1.85, ry * 1.8))
-    pygame.draw.ellipse(surface, FUR, _rect(cx - rx * 0.05, cy - ry * 0.05, rx * 1.8, ry * 1.75))
-    pygame.draw.ellipse(surface, LIGHT, _rect(cx - rx * 0.08, cy + ry * 0.22, rx * 1.25, ry * 1.2))
+    _ell(surface, OUTLINE, body.inflate(2, 2))
+    _ell(surface, FUR, body)
+    _ell(surface, ui.shade(FUR, 0.85), _rect(cx + rx * 0.1, cy + ry * 0.12, rx * 1.85, ry * 1.8))
+    _ell(surface, FUR, _rect(cx - rx * 0.05, cy - ry * 0.05, rx * 1.8, ry * 1.75))
+    _ell(surface, LIGHT, _rect(cx - rx * 0.08, cy + ry * 0.22, rx * 1.25, ry * 1.2))
     if gain > 0.15:
-        pygame.draw.circle(surface, OUTLINE, (round(cx - rx * 0.05), round(cy + ry * 0.45)), max(1, round(ry * 0.03)))
+        gfx.circle(surface, OUTLINE, (_f(cx - rx * 0.05), _f(cy + ry * 0.45)), max(1, _f(ry * 0.03)))
     if floating > 0:                                  # balloon shine
         shine = _rect(cx - rx * 0.45, cy - ry * 0.55, rx * 0.5, ry * 0.3)
-        pygame.draw.arc(surface, (255, 255, 255), shine, math.radians(100), math.radians(200), max(2, round(rx * 0.04)))
+        _arc(surface, (255, 255, 255), shine, math.radians(100), math.radians(200), max(2, _f(rx * 0.04)))
     if loss > 0.3:                                    # ribs show when it gets thin
         for i in range(3):
             rib = _rect(cx + rx * 0.1, cy - ry * 0.35 + i * ry * 0.32, rx * 1.1, ry * 0.7)
-            pygame.draw.arc(surface, OUTLINE, rib, math.radians(205), math.radians(335), 1)
+            _arc(surface, OUTLINE, rib, math.radians(205), math.radians(335), 1)
 
     hx = max(hr * 1.5, cx - rx * 0.78)                # the head always stays on the screen
     hy = max(hr * 1.5, cy - ry * 0.55)
     _head(surface, hx, hy, hr, gain, loss)
 
 
-def _rect(cx, cy, w, h) -> pygame.Rect:
-    r = pygame.Rect(0, 0, max(1, round(w)), max(1, round(h)))
-    r.center = (round(cx), round(cy))
-    return r
+class _E:
+    """An ellipse (centre and size in layout units, may be fractional)."""
+
+    def __init__(self, cx, cy, w, h):
+        self.cx, self.cy, self.w, self.h = cx, cy, max(0.5, w), max(0.5, h)
+
+    def inflate(self, dw, dh):
+        return _E(self.cx, self.cy, self.w + dw, self.h + dh)
+
+    @property
+    def rect(self):
+        r = pygame.Rect(0, 0, max(1, int(self.w)), max(1, int(self.h)))
+        r.center = (int(self.cx), int(self.cy))
+        return r
+
+
+def _rect(cx, cy, w, h) -> _E:
+    return _E(cx, cy, w, h)
+
+
+def _ell(surface, color, e: _E, width: float = 0) -> None:
+    gfx.fellipse(surface, color, e.cx, e.cy, e.w, e.h, width)
+
+
+def _arc(surface, color, e: _E, a0, a1, width) -> None:
+    r = pygame.Rect(0, 0, max(2, int(e.w * gfx.S)), max(2, int(e.h * gfx.S)))
+    r.center = (int(e.cx * gfx.S), int(e.cy * gfx.S))
+    pygame.draw.arc(surface, color, r, a0, a1, max(1, int(width * gfx.S)))
+
+
+def _box(surface, color, e: _E, radius: float = 0, width: float = 0) -> None:
+    gfx.rect(surface, color, pygame.Rect(int(e.cx - e.w / 2), int(e.cy - e.h / 2), int(e.w), int(e.h)),
+             width, radius)
 
 
 def _thick_line(surface, points, width: int, color, outline=OUTLINE) -> None:
-    pygame.draw.lines(surface, outline, False, points, width + 2)
-    pygame.draw.lines(surface, color, False, points, width)
+    gfx.lines(surface, outline, False, points, width + 2)
+    gfx.lines(surface, color, False, points, width)
     for p in (points[0], points[-1]):
-        pygame.draw.circle(surface, color, (round(p[0]), round(p[1])), max(1, width // 2))
+        gfx.circle(surface, color, (_f(p[0]), _f(p[1])), max(1, width // 2))
 
 
 def _tail(surface, x, y, rx, loss) -> None:
     length = 40 + rx * 0.15
     points = [(x + length * s, y - length * 0.9 * s * s) for s in (i / 12 for i in range(13))]
-    _thick_line(surface, points, max(2, round(4 * (1 - 0.4 * loss))), FUR)
-    tip = (round(points[-1][0]), round(points[-1][1]))
-    pygame.draw.circle(surface, OUTLINE, tip, 8)
-    pygame.draw.circle(surface, MANE, tip, 7)
+    _thick_line(surface, points, max(2, _f(4 * (1 - 0.4 * loss))), FUR)
+    tip = (_f(points[-1][0]), _f(points[-1][1]))
+    gfx.circle(surface, OUTLINE, tip, 8)
+    gfx.circle(surface, MANE, tip, 7)
 
 
 def _leg(surface, x, top, bottom, width) -> None:
-    leg = pygame.Rect(0, 0, max(3, round(width)), max(3, round(bottom - top)))
-    leg.midtop = (round(x), round(top))
-    pygame.draw.rect(surface, OUTLINE, leg.inflate(2, 2), border_radius=leg.w // 2)
-    pygame.draw.rect(surface, FUR, leg, border_radius=leg.w // 2)
+    w, h = max(3, width), max(3, bottom - top)
+    _box(surface, OUTLINE, _E(x, top + h / 2, w + 2, h + 2), (w + 2) / 2)
+    _box(surface, FUR, _E(x, top + h / 2, w, h), w / 2)
     paw = _rect(x - width * 0.15, bottom - 2, width * 1.5, width * 0.7)
-    pygame.draw.ellipse(surface, OUTLINE, paw.inflate(2, 2))
-    pygame.draw.ellipse(surface, LIGHT, paw)
+    _ell(surface, OUTLINE, paw.inflate(2, 2))
+    _ell(surface, LIGHT, paw)
 
 
 def _balloon_string(surface, x, y, t) -> None:
     points = [(x + 5 * math.sin(i * 0.5 + t * 3), y + i * 5) for i in range(14)]
-    pygame.draw.lines(surface, OUTLINE, False, points, 1)
+    gfx.lines(surface, OUTLINE, False, points, 1)
     knot = [(x - 4, y + 5), (x + 4, y + 5), (x, y - 1)]
-    pygame.draw.polygon(surface, FUR, knot)
-    pygame.draw.polygon(surface, OUTLINE, knot, 1)
+    gfx.polygon(surface, FUR, knot)
+    gfx.polygon(surface, OUTLINE, knot, 1)
 
 
 def _head(surface, hx, hy, hr, gain, loss) -> None:
@@ -138,27 +171,27 @@ def _head(surface, hx, hy, hr, gain, loss) -> None:
     for ring, color in ((1.08, OUTLINE), (1.0, MANE_DARK), (0.95, MANE)):
         for i in range(puffs):
             a = 2 * math.pi * i / puffs
-            p = (round(hx + math.cos(a) * hr * 1.02), round(hy + math.sin(a) * hr * 1.02))
-            pygame.draw.circle(surface, color, p, round(hr * 0.45 * ring) + (1 if color == OUTLINE else 0))
+            p = (_f(hx + math.cos(a) * hr * 1.02), _f(hy + math.sin(a) * hr * 1.02))
+            gfx.circle(surface, color, p, _f(hr * 0.45 * ring) + (1 if color == OUTLINE else 0))
     for side in (-1, 1):
-        ear = (round(hx + side * hr * 0.62), round(hy - hr * 0.78))
-        pygame.draw.circle(surface, OUTLINE, ear, round(hr * 0.26) + 1)
-        pygame.draw.circle(surface, FUR, ear, round(hr * 0.26))
-        pygame.draw.circle(surface, LIGHT, ear, max(1, round(hr * 0.13)))
-    head = (round(hx), round(hy))
-    pygame.draw.circle(surface, OUTLINE, head, round(hr) + 1)
-    pygame.draw.circle(surface, FUR, head, round(hr))
-    pygame.draw.circle(surface, ui.shade(FUR, 1.15), (round(hx - hr * 0.25), round(hy - hr * 0.3)), round(hr * 0.45))
+        ear = (_f(hx + side * hr * 0.62), _f(hy - hr * 0.78))
+        gfx.circle(surface, OUTLINE, ear, _f(hr * 0.26) + 1)
+        gfx.circle(surface, FUR, ear, _f(hr * 0.26))
+        gfx.circle(surface, LIGHT, ear, max(1, _f(hr * 0.13)))
+    head = (_f(hx), _f(hy))
+    gfx.circle(surface, OUTLINE, head, _f(hr) + 1)
+    gfx.circle(surface, FUR, head, _f(hr))
+    gfx.circle(surface, ui.shade(FUR, 1.15), (_f(hx - hr * 0.25), _f(hy - hr * 0.3)), _f(hr * 0.45))
 
     muzzle = _rect(hx - hr * 0.05, hy + hr * 0.38, hr * 0.95, hr * 0.6)
-    pygame.draw.ellipse(surface, LIGHT, muzzle)
+    _ell(surface, LIGHT, muzzle)
     nose = [(hx - hr * 0.2, hy + hr * 0.12), (hx + hr * 0.1, hy + hr * 0.12), (hx - hr * 0.05, hy + hr * 0.3)]
-    pygame.draw.polygon(surface, DARK, nose)
+    gfx.polygon(surface, DARK, nose)
     for side in (-1, 1):
         for k in (-1, 1):
             start = (hx - hr * 0.05 + side * hr * 0.3, hy + hr * 0.38)
             end = (hx - hr * 0.05 + side * hr * 0.75, hy + hr * (0.32 + 0.1 * k))
-            pygame.draw.line(surface, OUTLINE, start, end, 1)
+            gfx.line(surface, OUTLINE, start, end, 1)
 
     surprise = min(1.0, gain * 4)
     for side in (-1, 1):
@@ -168,30 +201,30 @@ def _head(surface, hx, hy, hr, gain, loss) -> None:
 
 def _eye(surface, ex, ey, hr, surprise, loss) -> None:
     er = max(2, hr * (0.15 + 0.1 * surprise))
-    eye = (round(ex), round(ey))
-    pygame.draw.circle(surface, DARK, eye, round(er) + 1)
-    pygame.draw.circle(surface, (255, 255, 255), eye, round(er))
-    pupil = (round(ex - er * 0.2), round(ey + er * 0.15))
-    pygame.draw.circle(surface, DARK, pupil, max(1, round(hr * 0.07 * (1 - 0.45 * surprise))))
+    eye = (_f(ex), _f(ey))
+    gfx.circle(surface, DARK, eye, _f(er) + 1)
+    gfx.circle(surface, (255, 255, 255), eye, _f(er))
+    pupil = (_f(ex - er * 0.2), _f(ey + er * 0.15))
+    gfx.circle(surface, DARK, pupil, max(1, _f(hr * 0.07 * (1 - 0.45 * surprise))))
     if loss > 0:                                      # sad: heavy eyelids
-        lid = pygame.Rect(0, 0, round(er * 2.3) + 2, round(er * (0.4 + 0.8 * loss)) + 1)
-        lid.midtop = (eye[0], round(ey - er * 1.1) - 1)
-        pygame.draw.rect(surface, FUR, lid)
-        pygame.draw.line(surface, DARK, (lid.left, lid.bottom), (lid.right, lid.bottom), 1)
+        lw, lh = er * 2.3 + 2, er * (0.4 + 0.8 * loss) + 1
+        top = ey - er * 1.1 - 1
+        gfx.frect(surface, FUR, ex - lw / 2, top, lw, lh)
+        gfx.line(surface, DARK, (ex - lw / 2, top + lh), (ex + lw / 2, top + lh), 1)
     brow_y = ey - er - hr * (0.08 + 0.18 * surprise)
     tilt = hr * 0.12 * loss
-    pygame.draw.line(surface, DARK, (ex - er, brow_y - tilt * 0.3), (ex + er, brow_y + tilt), 2)
+    gfx.line(surface, DARK, (ex - er, brow_y - tilt * 0.3), (ex + er, brow_y + tilt), 2)
 
 
 def _mouth(surface, mx, my, hr, surprise, loss) -> None:
     if surprise > 0.2:
         o = _rect(mx, my, max(2, hr * 0.22 * (0.6 + surprise)), max(3, hr * 0.3 * (0.6 + surprise)))
-        pygame.draw.ellipse(surface, DARK, o)
+        _ell(surface, DARK, o)
     elif loss > 0.1:
-        pygame.draw.arc(surface, DARK, _rect(mx, my + hr * 0.12, hr * 0.5, hr * 0.3),
+        _arc(surface, DARK, _rect(mx, my + hr * 0.12, hr * 0.5, hr * 0.3),
                         math.radians(20), math.radians(160), 1)
     else:
-        pygame.draw.arc(surface, DARK, _rect(mx, my - hr * 0.05, hr * 0.5, hr * 0.3),
+        _arc(surface, DARK, _rect(mx, my - hr * 0.05, hr * 0.5, hr * 0.3),
                         math.radians(200), math.radians(340), 1)
 
 
@@ -200,48 +233,48 @@ def _skeleton(surface, home, t) -> None:
     gx, gy = home
     rx, ry = BODY_RX * 0.75, BODY_RY * 0.6
     cx, cy = gx, gy - LEG - ry * 1.3
-    pygame.draw.ellipse(surface, SHADOW, _rect(gx, gy, rx * 2, 7))
+    _ell(surface, SHADOW, _rect(gx, gy, rx * 2, 7))
     for dx in (0.6, 0.35, -0.35, -0.6):
         top, bottom = (cx + rx * dx, cy + ry * 0.2), (cx + rx * dx - 3, gy - 3)
         _thick_line(surface, [top, ((top[0] + bottom[0]) / 2 + 3, (top[1] + bottom[1]) / 2), bottom], 3, BONE)
         for p in (top, bottom):
-            pygame.draw.circle(surface, OUTLINE, (round(p[0]), round(p[1])), 4)
-            pygame.draw.circle(surface, BONE, (round(p[0]), round(p[1])), 3)
+            gfx.circle(surface, OUTLINE, (_f(p[0]), _f(p[1])), 4)
+            gfx.circle(surface, BONE, (_f(p[0]), _f(p[1])), 3)
     spine_y = cy - ry * 0.55
     for i in range(4):
         x = cx - rx * 0.42 + i * rx * 0.26
         rib = _rect(x, spine_y, rx * 0.5, ry * (2.3 - 0.25 * i))
-        pygame.draw.arc(surface, OUTLINE, rib, math.radians(180), math.radians(360), 4)
-        pygame.draw.arc(surface, BONE, rib.inflate(-2, -2), math.radians(183), math.radians(357), 2)
+        _arc(surface, OUTLINE, rib, math.radians(180), math.radians(360), 4)
+        _arc(surface, BONE, rib.inflate(-2, -2), math.radians(183), math.radians(357), 2)
     pelvis = _rect(cx + rx * 0.62, cy - ry * 0.1, rx * 0.45, ry * 0.8)
-    pygame.draw.ellipse(surface, OUTLINE, pelvis.inflate(2, 2))
-    pygame.draw.ellipse(surface, BONE, pelvis)
+    _ell(surface, OUTLINE, pelvis.inflate(2, 2))
+    _ell(surface, BONE, pelvis)
     spine = [(cx + rx * (1.0 - 1.9 * s), cy - ry * 0.55 - 6 * math.sin(math.pi * s)) for s in (i / 11 for i in range(12))]
     tail = [(cx + rx * 1.0 + 5 * i, cy - ry * 0.55 - 3 * i * i / 4) for i in range(1, 8)]
     for p in tail + spine:
-        pygame.draw.circle(surface, OUTLINE, (round(p[0]), round(p[1])), 4)
-        pygame.draw.circle(surface, BONE, (round(p[0]), round(p[1])), 3)
+        gfx.circle(surface, OUTLINE, (_f(p[0]), _f(p[1])), 4)
+        gfx.circle(surface, BONE, (_f(p[0]), _f(p[1])), 3)
 
     hx, hy, hr = cx - rx * 1.05, cy - ry * 1.1, HEAD_R * 0.85
     for i, lean in enumerate((-0.5, 0.0, 0.5)):
         base = (hx + (i - 1) * hr * 0.3, hy - hr * 0.9)
         sway = math.sin(t * 2 + i)
-        pygame.draw.lines(surface, MANE, False, [base, (base[0] + lean * 7 + sway, base[1] - 10),
+        gfx.lines(surface, MANE, False, [base, (base[0] + lean * 7 + sway, base[1] - 10),
                                                  (base[0] + lean * 13 + 2 * sway, base[1] - 15)], 1)
-    skull = (round(hx), round(hy))
-    pygame.draw.circle(surface, OUTLINE, skull, round(hr) + 1)
-    pygame.draw.circle(surface, BONE, skull, round(hr))
+    skull = (_f(hx), _f(hy))
+    gfx.circle(surface, OUTLINE, skull, _f(hr) + 1)
+    gfx.circle(surface, BONE, skull, _f(hr))
     jaw = _rect(hx, hy + hr * 0.75, hr * 1.1, hr * 0.55)
-    pygame.draw.rect(surface, OUTLINE, jaw.inflate(2, 2), border_radius=4)
-    pygame.draw.rect(surface, BONE, jaw, border_radius=4)
+    _box(surface, OUTLINE, jaw.inflate(2, 2), 4)
+    _box(surface, BONE, jaw, 3)
     for side in (-1, 1):
-        pygame.draw.ellipse(surface, DARK, _rect(hx + side * hr * 0.38, hy - hr * 0.1, hr * 0.42, hr * 0.5))
-    pygame.draw.polygon(surface, DARK, [(hx - hr * 0.12, hy + hr * 0.38), (hx + hr * 0.12, hy + hr * 0.38), (hx, hy + hr * 0.2)])
+        _ell(surface, DARK, _rect(hx + side * hr * 0.38, hy - hr * 0.1, hr * 0.42, hr * 0.5))
+    gfx.polygon(surface, DARK, [(hx - hr * 0.12, hy + hr * 0.38), (hx + hr * 0.12, hy + hr * 0.38), (hx, hy + hr * 0.2)])
     for i in range(5):
-        tooth = pygame.Rect(0, 0, max(2, round(hr * 0.15)), max(2, round(hr * 0.2)))
-        tooth.midtop = (round(hx - hr * 0.4 + i * hr * 0.2), round(hy + hr * 0.62))
-        pygame.draw.rect(surface, (255, 255, 255), tooth)
-        pygame.draw.rect(surface, OUTLINE, tooth, 1)
+        tw, th = max(2, hr * 0.15), max(2, hr * 0.2)
+        tx, ty = hx - hr * 0.4 + i * hr * 0.2, hy + hr * 0.62
+        gfx.frect(surface, OUTLINE, tx - tw / 2 - 0.6, ty - 0.6, tw + 1.2, th + 1.2)
+        gfx.frect(surface, (255, 255, 255), tx - tw / 2, ty, tw, th)
 
 
 # ----- The hippo on the "SOUND ON!!!" screen -----------------------------------------------
@@ -259,30 +292,30 @@ _hippo_head: pygame.Surface | None = None
 
 
 def _blob(s, color, rect, line=HIPPO_LINE) -> None:
-    pygame.draw.ellipse(s, line, rect.inflate(2, 2))
-    pygame.draw.ellipse(s, color, rect)
+    _ell(s, line, rect.inflate(2, 2))
+    _ell(s, color, rect)
 
 
 def draw_hippo(surface, t: float, feet=(537, 320)) -> None:
     """A hippo with headphones, nodding its head from side to side to the beat."""
     gx, gy = feet
-    bounce = round(3 * abs(math.sin(math.pi * t / BEAT)))
+    bounce = _f(3 * abs(math.sin(math.pi * t / BEAT)))
     cx, cy = gx, gy - 47 - bounce
 
-    pygame.draw.ellipse(surface, SHADOW, _rect(gx, gy, 100, 8))
+    _ell(surface, SHADOW, _rect(gx, gy, 100, 8))
     for side in (-1, 1):
         _blob(surface, HIPPO, _rect(cx + side * 27, gy - 15, 30, 37))
         for k in (-1, 0, 1):
-            pygame.draw.ellipse(surface, HIPPO_LIGHT, _rect(cx + side * 27 + k * 7, gy - 3, 6, 4))
+            _ell(surface, HIPPO_LIGHT, _rect(cx + side * 27 + k * 7, gy - 3, 6, 4))
     _blob(surface, HIPPO, _rect(cx, cy, 100, 83))
-    pygame.draw.ellipse(surface, HIPPO_DARK, _rect(cx + 8, cy + 8, 84, 66))
-    pygame.draw.ellipse(surface, HIPPO, _rect(cx - 2, cy - 3, 92, 72))
-    pygame.draw.ellipse(surface, HIPPO_LIGHT, _rect(cx, cy + 10, 63, 53))
+    _ell(surface, HIPPO_DARK, _rect(cx + 8, cy + 8, 84, 66))
+    _ell(surface, HIPPO, _rect(cx - 2, cy - 3, 92, 72))
+    _ell(surface, HIPPO_LIGHT, _rect(cx, cy + 10, 63, 53))
 
     head = _hippo_head_surface()
     tilt = 20 * math.sin(2 * math.pi * t / (2 * BEAT))
-    turned = pygame.transform.rotate(head, tilt)
-    surface.blit(turned, turned.get_rect(center=(cx, cy - 32)))
+    turned = pygame.transform.rotozoom(head, tilt, 1)
+    gfx.place(surface, turned, (cx, cy - 32), "center")
     _music_notes(surface, t, (cx + 50, cy - 87))
 
 
@@ -290,32 +323,31 @@ def _hippo_head_surface() -> pygame.Surface:
     global _hippo_head
     if _hippo_head is not None:
         return _hippo_head
-    s = pygame.Surface((188, 188), pygame.SRCALPHA)
+    s = gfx.surface((188, 188))
     cx, cy = 94, 94 - 40
     for side in (-1, 1):
         ear = _rect(cx + side * 28, cy - 32, 15, 20)
         _blob(s, HIPPO, ear)
-        pygame.draw.ellipse(s, BLUSH, ear.inflate(-7, -8))
+        _ell(s, BLUSH, ear.inflate(-7, -8))
     _blob(s, HIPPO, _rect(cx, cy - 7, 77, 60))
     snout = _rect(cx, cy + 23, 93, 57)
     _blob(s, HIPPO_LIGHT, snout)
     for side in (-1, 1):
-        pygame.draw.ellipse(s, HIPPO_LINE, _rect(cx + side * 17, cy + 12, 9, 6))
-        pygame.draw.ellipse(s, BLUSH, _rect(cx + side * 35, cy + 28, 15, 9))
-        pygame.draw.arc(s, DARK, _rect(cx + side * 17, cy - 15, 15, 11), math.radians(20), math.radians(160), 2)
-    pygame.draw.arc(s, HIPPO_LINE, _rect(cx, cy + 25, 57, 30), math.radians(200), math.radians(340), 2)
+        _ell(s, HIPPO_LINE, _rect(cx + side * 17, cy + 12, 9, 6))
+        _ell(s, BLUSH, _rect(cx + side * 35, cy + 28, 15, 9))
+        _arc(s, DARK, _rect(cx + side * 17, cy - 15, 15, 11), math.radians(20), math.radians(160), 2)
+    _arc(s, HIPPO_LINE, _rect(cx, cy + 25, 57, 30), math.radians(200), math.radians(340), 2)
     for side in (-1, 1):
-        tooth = pygame.Rect(0, 0, 7, 8)
-        tooth.midtop = (cx + side * 7, cy + 39)
-        pygame.draw.rect(s, (255, 255, 255), tooth)
-        pygame.draw.rect(s, HIPPO_LINE, tooth, 1)
-    pygame.draw.arc(s, PHONES_DARK, _rect(cx, cy - 3, 97, 90), math.radians(10), math.radians(170), 5)
+        gfx.rect(s, HIPPO_LINE, (cx + side * 7 - 4, cy + 38, 8, 9), 0, 2)
+        gfx.rect(s, (255, 255, 255), (cx + side * 7 - 3, cy + 39, 6, 7), 0, 1.5)
+    _arc(s, PHONES_DARK, _rect(cx, cy - 3, 97, 90), math.radians(10), math.radians(170), 5)
     for side in (-1, 1):
         cup = _rect(cx + side * 47, cy - 2, 21, 37)
-        pygame.draw.rect(s, PHONES_DARK, cup.inflate(2, 2), border_radius=8)
-        pygame.draw.rect(s, PHONES, cup, border_radius=8)
-        pygame.draw.rect(s, PHONES_DARK, cup.inflate(-10, -17), border_radius=3)
-        pygame.draw.line(s, ui.shade(PHONES, 1.4), (cup.x + 3, cup.y + 4), (cup.x + 3, cup.bottom - 6))
+        _box(s, PHONES_DARK, cup.inflate(2, 2), 9)
+        _box(s, PHONES, cup, 8)
+        _box(s, PHONES_DARK, cup.inflate(-10, -17), 3)
+        gfx.line(s, ui.shade(PHONES, 1.4), (cup.cx - cup.w / 2 + 3, cup.cy - cup.h / 2 + 5),
+                 (cup.cx - cup.w / 2 + 3, cup.cy + cup.h / 2 - 7), 1)
     _hippo_head = ui.prep(s)
     return _hippo_head
 

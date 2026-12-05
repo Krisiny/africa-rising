@@ -116,5 +116,4 @@ def toggle_fullscreen() -> None:
 def setup_touch() -> None:
     """Stop the browser from zooming or scrolling the page when the game is touched."""
     _run_js("document.body.style.touchAction = 'none';"
-            " document.querySelectorAll('canvas').forEach(function (c) { c.style.touchAction = 'none';"
-            " c.style.imageRendering = 'pixelated'; });")
+            " document.querySelectorAll('canvas').forEach(function (c) { c.style.touchAction = 'none'; });")

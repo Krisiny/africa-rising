@@ -15,7 +15,7 @@ import os
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 os.environ.setdefault("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2")
-os.environ.setdefault("SDL_RENDER_SCALE_QUALITY", "nearest")   # scale the pixel art up sharp
+os.environ.setdefault("SDL_RENDER_SCALE_QUALITY", "best")      # smooth scaling to the screen
 
 import asyncio
 import json
@@ -29,7 +29,7 @@ import pygame
 
 import config
 from config import TEXT
-from game import board, screens, ui
+from game import board, gfx, screens, ui
 from game.audio import Audio, pre_init
 from game.board import BoardLayout
 from game.content import ContentError, load_content
@@ -53,7 +53,7 @@ COUNT_UP = 0.8            # reveal number
 SCORE_ANIM = 0.7          # scoreboard number
 SCORE_HOLD = 0.3          # short pause before the next team
 MAX_DT = 0.25             # a very slow frame never jumps the game ahead more than this
-TRANSITION = 0.4          # the pixel wipe between two screens
+TRANSITION = 0.35         # the crossfade between two screens
 
 GAME_SCENES = ("turn", "rolling", "moving", "landed", "event", "reveal", "score")
 BOARD_SCENES = ("turn", "rolling", "moving", "landed", "score")
@@ -79,7 +79,7 @@ class App:
 
         pre_init()
         pygame.init()
-        self.screen = pygame.Surface((ui.W, ui.H)) if headless else _open_display(windowed)
+        self.screen = gfx.surface((ui.W, ui.H), alpha=False) if headless else _open_display(windowed)
         ui.init(ROOT / "assets")
         self.audio = Audio(ROOT / "assets", config.SOUND_ON, config.MUSIC_VOLUME)
 
@@ -126,7 +126,7 @@ class App:
         self.fx = ui.Particles()          # dust, sparks and coins
         self.counted_at = 0.0
         self.shake = 0.0                  # the screen shakes for a moment after a big loss
-        self.canvas = pygame.Surface((ui.W, ui.H))
+        self.canvas = gfx.surface((ui.W, ui.H), alpha=False)
         self.trans_from = None            # the old screen during the pixel wipe
         self.trans_t = 0.0
 
@@ -148,7 +148,7 @@ class App:
         old = self.scene
         if old and name != old and not (old in BOARD_SCENES and name in BOARD_SCENES) \
                 and not getattr(self, "headless", False):
-            self.trans_from = self.canvas.copy()          # wipe from the last picture to the new screen
+            self.trans_from = self.canvas.copy()          # fade from the last picture to the new screen
             self.trans_t = 0.0
             self.fx.clear()
         self.scene = name
@@ -378,7 +378,7 @@ class App:
             if event.button == 1:
                 if getattr(event, "touch", False):
                     self.touch = True
-                self.tap(event.pos)
+                self.tap((event.pos[0] / gfx.S, event.pos[1] / gfx.S))
             return
 
         key = event.key
@@ -700,7 +700,7 @@ class App:
                 # The menu just opened: darken the game behind it once and keep that
                 # picture, so phones don't redraw everything 60 times a second (that
                 # made the sound crackle in the browser).
-                ui.darken(surface, surface.get_rect(), 130)
+                ui.darken(surface, gfx.screen_rect(), 130)
                 self.menu_backdrop = surface.copy()
         screens.draw_overlays(surface, self)
         if self.upright:
@@ -717,20 +717,18 @@ class App:
             if draw is not None:
                 draw(canvas, self)
         if self.shake > 0:
-            amount = max(1, round(self.shake * 8))
+            amount = self.shake * 8 * gfx.S
             surface.fill(ui.INK)
-            surface.blit(canvas, (random.randint(-amount, amount), random.randint(-amount, amount)))
+            surface.blit(canvas, (round(random.uniform(-amount, amount)), round(random.uniform(-amount, amount))))
         else:
             surface.blit(canvas, (0, 0))
         if self.trans_from is not None:
             t = self.trans_t / TRANSITION
             if t >= 1:
                 self.trans_from = None
-            elif t < 0.5:
-                surface.blit(self.trans_from, (0, 0))
-                _wipe(surface, t / 0.5)
             else:
-                _wipe(surface, (1 - t) / 0.5)
+                self.trans_from.set_alpha(round(255 * (1 - ui.ease_in_out(t))))
+                surface.blit(self.trans_from, (0, 0))
 
     # ----- Main loop --------------------------------------------------------------------
 
@@ -780,36 +778,21 @@ class App:
 
 
 def _open_display(windowed: bool) -> pygame.Surface:
-    """640 x 360 pixel canvas, scaled up sharp to the screen (letterboxed if needed)."""
+    """The high-resolution canvas, scaled smoothly to the screen (letterboxed if needed)."""
     if WEB:      # the web page scales the canvas to the browser window itself
         pygame.display.set_caption(config.GAME_TITLE)
-        return pygame.display.set_mode((ui.W, ui.H))
+        return pygame.display.set_mode((gfx.p(ui.W), gfx.p(ui.H)))
     fullscreen = config.FULLSCREEN and not windowed
     flags = pygame.SCALED | (pygame.FULLSCREEN if fullscreen else pygame.RESIZABLE)
     index = _display_index()
     pygame.display.set_caption(config.GAME_TITLE)
     try:
-        screen = pygame.display.set_mode((ui.W, ui.H), flags, display=index, vsync=1)
+        screen = pygame.display.set_mode((gfx.p(ui.W), gfx.p(ui.H)), flags, display=index, vsync=1)
     except pygame.error:
-        screen = pygame.display.set_mode((ui.W, ui.H), flags, display=index)
+        screen = pygame.display.set_mode((gfx.p(ui.W), gfx.p(ui.H)), flags, display=index)
     if not fullscreen:
         _fit_window(index)
     return screen
-
-
-def _wipe(surface, cover: float) -> None:
-    """Dark diamonds that grow over the screen from left to right (cover 0..1)."""
-    cell = 24
-    for gx in range(0, ui.W + cell, cell):
-        k = min(1.0, max(0.0, cover * 1.6 - gx / ui.W * 0.6))
-        if k <= 0:
-            continue
-        if k >= 1:
-            surface.fill(ui.INK, (gx - cell // 2, 0, cell, ui.H))
-            continue
-        r = k * cell
-        for gy in range(0, ui.H + cell, cell):
-            pygame.draw.polygon(surface, ui.INK, [(gx, gy - r), (gx + r, gy), (gx, gy + r), (gx - r, gy)])
 
 
 def _display_index() -> int:
@@ -823,14 +806,16 @@ def _display_index() -> int:
 
 
 def _fit_window(index: int) -> None:
-    """Make the window as big as fits on the desktop, a whole number of times the
-    canvas (so every pixel of the pixel art stays the same size)."""
+    """Shrink the window (keeping 16:9) if it doesn't fit on the desktop."""
     try:
         desk_w, desk_h = pygame.display.get_desktop_sizes()[index]
-        times = max(1, int(min(desk_w * 0.92 / ui.W, desk_h * 0.86 / ui.H)))
-        window = pygame.Window.from_display_module()
-        window.size = (ui.W * times, ui.H * times)
-        window.position = pygame.WINDOWPOS_CENTERED
+        cw, ch = gfx.p(ui.W), gfx.p(ui.H)
+        scale = min(1.0, desk_w * 0.9 / cw, desk_h * 0.85 / ch)
+        if scale < 1.0:
+            window = pygame.Window.from_display_module()
+            window.minimum_size = (480, 270)   # SCALED starts with the full canvas as minimum
+            window.size = (int(cw * scale), int(ch * scale))
+            window.position = pygame.WINDOWPOS_CENTERED
     except Exception:
         pass
 

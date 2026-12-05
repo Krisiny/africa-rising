@@ -12,7 +12,7 @@ import pygame
 
 import config
 from config import TEXT
-from game import board, scenery, ui
+from game import board, gfx, scenery, ui
 from game.mascot import draw_hippo, draw_lion
 from game.webstore import WEB
 
@@ -33,7 +33,8 @@ def _hover(app):
     if app.touch or app.headless:
         return None
     try:
-        return pygame.mouse.get_pos()
+        x, y = pygame.mouse.get_pos()
+        return (x / gfx.S, y / gfx.S)
     except pygame.error:
         return None
 
@@ -125,7 +126,7 @@ def _country_line(surface, app, code: str, pos, size: int = 2, label: str | None
 def _cached(surface, app, draw_static) -> None:
     """Draw the parts of a screen that don't move only once, then reuse them."""
     if app.backdrop is None:
-        app.backdrop = pygame.Surface((W, H))
+        app.backdrop = gfx.surface((W, H), alpha=False)
         draw_static(app.backdrop, app)
     surface.blit(app.backdrop, (0, 0))
 
@@ -327,7 +328,7 @@ def _draw_die(surface, app, t: float) -> None:
         angles = board.die_angles(value, 0, seed)
         height = 0
     shadow_w = max(8, round(20 - height / 3))
-    pygame.draw.ellipse(surface, (0x1E, 0x3A, 0x22), (round(x - shadow_w / 2), round(y + 1), shadow_w, 6))
+    gfx.fellipse(surface, (0x1E, 0x3A, 0x22), x, y + 3, shadow_w, 6)
     board.draw_die(surface, (x, y - 12 - height), size, angles)
 
 
@@ -349,9 +350,9 @@ def _score_popup(surface, app, t: float) -> None:
 def _board_backdrop(surface, app) -> None:
     """The board, frozen and darkened, behind the question and the answer."""
     if app.backdrop is None:
-        app.backdrop = pygame.Surface((W, H))
+        app.backdrop = gfx.surface((W, H), alpha=False)
         draw_board_scene(app.backdrop, app, still=True)
-        ui.darken(app.backdrop, app.backdrop.get_rect(), 120)
+        ui.darken(app.backdrop, gfx.screen_rect(), 120)
     surface.blit(app.backdrop, (0, 0))
 
 
@@ -367,7 +368,7 @@ def draw_event(surface, app) -> None:
 
     ui.panel(surface, card, ui.CREAM, depth=5)
     head = pygame.Rect(card.x + 1, card.y + 1, card.w - 2, 20)
-    surface.fill(country.color, head)
+    gfx.rect(surface, country.color, head, 0, 6)
     ui.kente(surface, (card.x + 1, head.bottom, card.w - 2, 5), t * 12)
     ui.pawn(surface, (card.x + 16, head.bottom - 2), country.color, 1, shadow=False)
     ui.text(surface, TEXT["turn"].format(name=country.name), (card.x + 28, head.centery), 2, ui.WHITE,
@@ -384,7 +385,7 @@ def draw_event(surface, app) -> None:
     title = ui.text(surface, event.title, (x + 28, y + (0 if tsize == 4 else 3)), tsize, ui.INK, bold=True,
                     shadow=ui.CREAM_DARK)
     ui.draw_icon(surface, "up" if good else "down", (title.right + 10, title.centery - 1), 2)
-    rect = ui.paragraph(surface, event.description, (x, y + 36), 2, ui.INK, width)
+    rect = ui.paragraph(surface, event.description, (x, y + 44), 2, ui.INK, width)
     _draw_options_and_card(surface, app, event, country, x, width, rect.bottom + 8, slide, t)
 
 
@@ -422,7 +423,7 @@ def _draw_options_and_card(surface, app, event, country, x: int, width: int, top
         ui.text(surface, country.name, (x, y), size, country.color, bold=True, shadow=ui.CREAM_DARK)
         for i, fact in enumerate(country.card):
             fy = y + (step + 2) + i * step
-            surface.fill(ui.GOLD, (x + 2, fy + 3 * size, 2 * size, 2 * size))
+            gfx.circle(surface, ui.GOLD, (x + 2 + size, fy + 4 * size), 1.2 * size)
             ui.text(surface, fact, (x + 4 * size + 6, fy), size, ui.INK)
 
 
@@ -455,7 +456,7 @@ def draw_reveal(surface, app) -> None:
 
     # a soft, turning sunburst in green (growth), red (a drop) or grey (no change)
     cx, cy = REVEAL_NUMBER
-    glow = pygame.Surface((W, H), pygame.SRCALPHA)
+    glow = gfx.surface((W, H))
     ui.rays(glow, (cx, cy), 430, (*ui.shade(main, 1.35), 70), t * 0.3, 14)
     ui.rays(glow, (cx, cy), 430, (*ui.shade(main, 1.6), 40), -t * 0.2 + 0.11, 14)
     surface.blit(glow, (0, 0))
@@ -532,20 +533,19 @@ def draw_reveal(surface, app) -> None:
 def _medallion(surface, center, r: int, main, dark, t: float) -> None:
     """A big 3D coin behind the number, with a rim, an inner ring and a shine."""
     cx, cy = center
-    wob = round(2 * math.sin(t * 5))
-    pygame.draw.circle(surface, ui.INK, (cx, cy + 6), r + 3 + wob)
-    pygame.draw.circle(surface, dark, (cx, cy + 6), r + 2 + wob)
-    pygame.draw.circle(surface, ui.INK, (cx, cy), r + 3 + wob)
-    pygame.draw.circle(surface, ui.shade(main, 1.25), (cx, cy), r + 2 + wob)
-    pygame.draw.circle(surface, main, (cx, cy), r - 2 + wob)
-    pygame.draw.circle(surface, ui.shade(main, 0.8), (cx, cy), r - 8 + wob, 2)
+    wob = 2 * math.sin(t * 5)
+    gfx.circle(surface, ui.INK, (cx, cy + 6), r + 3 + wob)
+    gfx.circle(surface, dark, (cx, cy + 6), r + 2 + wob)
+    gfx.circle(surface, ui.INK, (cx, cy), r + 3 + wob)
+    gfx.circle(surface, ui.shade(main, 1.25), (cx, cy), r + 2 + wob)
+    gfx.circle(surface, main, (cx, cy), r - 2 + wob)
+    gfx.circle(surface, ui.shade(main, 0.8), (cx, cy), r - 8 + wob, 1.5)
     for k in range(12):                                   # little studs around the rim
         a = k * math.pi / 6 + t * 0.4
-        surface.fill(ui.shade(main, 1.5), (round(cx + math.cos(a) * (r - 4 + wob)) - 1,
-                                           round(cy + math.sin(a) * (r - 4 + wob)) - 1, 2, 2))
+        gfx.circle(surface, ui.shade(main, 1.5), (cx + math.cos(a) * (r - 4 + wob), cy + math.sin(a) * (r - 4 + wob)), 1.2)
     shine = pygame.Rect(0, 0, r, r)
-    shine.center = (cx - r // 3, cy - r // 3)
-    pygame.draw.arc(surface, ui.shade(main, 1.7), shine, math.radians(100), math.radians(170), 3)
+    shine.center = (round(cx - r / 3), round(cy - r / 3))
+    gfx.arc(surface, ui.shade(main, 1.7), shine, math.radians(100), math.radians(170), 2.5)
 
 
 # ----- Final results ------------------------------------------------------------------
@@ -612,14 +612,15 @@ def _podium(surface, app, top3, t) -> None:
         rect = pygame.Rect(cx - 36, base_y - h, 72, h)
         top = pygame.Rect(rect.x, rect.y - 8, rect.w, 8)
         color = (ui.GOLD, ui.GREY, ui.ORANGE)[min(2, s.place - 1)]
-        pygame.draw.polygon(surface, ui.shade(color, 1.3), [(top.x, top.bottom), (top.x + 8, top.y),
-                                                              (top.right + 8, top.y), (top.right, top.bottom)])
-        pygame.draw.polygon(surface, ui.shade(color, 0.6), [(rect.right, rect.y), (rect.right + 8, rect.y - 8),
-                                                              (rect.right + 8, rect.bottom - 8), (rect.right, rect.bottom)])
-        ui.panel(surface, rect, color, ui.INK, chamfer=0, shadow=False)
-        pygame.draw.lines(surface, ui.INK, True, [(top.x, top.bottom), (top.x + 8, top.y), (top.right + 8, top.y),
-                                                   (top.right + 8, rect.bottom - 8), (rect.right, rect.bottom),
-                                                   (rect.x, rect.bottom)])
+        gfx.polygon(surface, ui.INK, [(top.x - 1, top.bottom + 1), (top.x + 8, top.y - 1), (top.right + 9, top.y - 1),
+                                      (top.right + 9, rect.bottom - 8), (rect.right, rect.bottom + 1),
+                                      (rect.x - 1, rect.bottom + 1)])
+        gfx.polygon(surface, ui.shade(color, 1.3), [(top.x, top.bottom), (top.x + 8, top.y),
+                                                     (top.right + 8, top.y), (top.right, top.bottom)])
+        gfx.polygon(surface, ui.shade(color, 0.6), [(rect.right, rect.y), (rect.right + 8, rect.y - 8),
+                                                     (rect.right + 8, rect.bottom - 8), (rect.right, rect.bottom)])
+        gfx.fill(surface, color, rect)
+        gfx.fill(surface, ui.shade(color, 1.15), (rect.x, rect.y, rect.w, 3))
         if grow > 0.95:
             ui.text(surface, str(s.place), (rect.centerx, rect.y + min(26, h // 2 + 4)), 4, ui.WHITE, "center", True,
                     outline=ui.INK)
@@ -663,19 +664,27 @@ def _draw_final_single(surface, app) -> None:
     bar = pygame.Rect(0, 196, 360, 24)
     bar.centerx = x
     half = bar.w // 2
-    ui.panel(surface, bar.inflate(6, 6), ui.INK, ui.INK, chamfer=3)
-    surface.fill(ui.CREAM_DARK, bar)
+    ui.panel(surface, bar.inflate(6, 6), ui.INK, ui.INK, radius=15)
+    gfx.rect(surface, ui.CREAM_DARK, bar, 0, 12)
     fill = min(half, round(half * abs(shown) / max(1, scale)))
     if fill > 0:
         color = ui.GAIN if shown > 0 else ui.LOSS
         part = pygame.Rect(bar.centerx if shown > 0 else bar.centerx - fill, bar.y, fill, bar.h)
-        surface.fill(color, part)
-        surface.fill(ui.shade(color, 1.35), (part.x, part.y + 2, part.w, 4))
-        surface.fill(ui.shade(color, 0.7), (part.x, part.bottom - 4, part.w, 4))
-        for sx in range(part.x - (int(t * 30) % 12), part.right, 12):      # moving stripes like fuel
-            pygame.draw.line(surface, ui.shade(color, 1.15), (max(part.x, sx), part.bottom - 1),
-                             (min(part.right - 1, sx + 6), part.y))
-    pygame.draw.line(surface, ui.INK, (bar.centerx, bar.y - 6), (bar.centerx, bar.bottom + 5), 2)
+        layer = gfx.surface(bar.size)
+        local = part.move(-bar.x, -bar.y)
+        gfx.fill(layer, color, local)
+        for sx in range(local.x - 24 + int(t * 30) % 12, local.right + 12, 12):      # moving stripes like fuel
+            gfx.polygon(layer, ui.shade(color, 1.12), [(sx, local.bottom), (sx + 5, local.bottom),
+                                                        (sx + 11, local.y), (sx + 6, local.y)])
+        gfx.fill(layer, (0, 0, 0, 0), (0, 0, local.x, bar.h))
+        gfx.fill(layer, (0, 0, 0, 0), (local.right, 0, bar.w - local.right, bar.h))
+        gfx.frect(layer, ui.shade(color, 1.35), local.x, 3, local.w, 3)
+        gfx.frect(layer, ui.shade(color, 0.75), local.x, bar.h - 5, local.w, 4)
+        mask = gfx.surface(bar.size)
+        gfx.rect(mask, ui.WHITE, (0, 0, bar.w, bar.h), 0, 12)
+        layer.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        gfx.blit(surface, layer, bar.topleft)
+    gfx.line(surface, ui.INK, (bar.centerx, bar.y - 6), (bar.centerx, bar.bottom + 5), 2)
     for bx, v in ((bar.left, -scale), (bar.centerx, 0), (bar.right, scale)):
         ui.text(surface, ui.signed_pct(v), (bx, bar.bottom + 8), 2, ui.WHITE, "midtop", True, outline=ui.INK)
 
@@ -737,7 +746,7 @@ def draw_country(surface, app) -> None:
         fill = ui.GAIN_LIGHT if picked else ui.CREAM
         ui.panel(surface, face, fill, ui.GAIN_DARK if picked else ui.INK, depth=6 - sink,
                  side=ui.GAIN if picked else ui.CREAM_DARK, chamfer=4)
-        surface.fill(country.color, (face.x + 1, face.y + 1, face.w - 2, 10))
+        gfx.rect(surface, country.color, (face.x + 1, face.y + 1, face.w - 2, 12), 0, 7)
         badge = pygame.Rect(0, 0, 26, 26)
         badge.center = (face.centerx, face.y + 30)
         ui.panel(surface, badge, ui.INK, None, chamfer=3, shadow=False, light=ui.GREY_DARK, dark=ui.INK)
@@ -764,13 +773,13 @@ def draw_sound(surface, app) -> None:
         phase = (t * 0.9 + k / 3) % 1.0
         r = round(70 + 60 * phase)
         if phase < 0.85:
-            pygame.draw.circle(surface, ui.GOLD_LIGHT if k % 2 else ui.WHITE, center, r, 2)
-    pygame.draw.circle(surface, ui.INK, center, 72 + round(3 * beat))
-    pygame.draw.circle(surface, ui.CREAM, center, 69 + round(3 * beat))
-    pygame.draw.circle(surface, ui.GOLD, center, 69 + round(3 * beat), 3)
+            gfx.circle(surface, ui.GOLD_LIGHT if k % 2 else ui.WHITE, center, r, 1.5)
+    gfx.circle(surface, ui.INK, center, 72 + 3 * beat)
+    gfx.circle(surface, ui.GOLD, center, 70.5 + 3 * beat)
+    gfx.circle(surface, ui.CREAM, center, 67.5 + 3 * beat)
     icon = ui.image("sound.png", 100)
     if icon is not None:
-        surface.blit(icon, icon.get_rect(center=center))
+        gfx.place(surface, icon, center, "center")
     else:
         ui.draw_icon(surface, "speaker", center, 8)
     for i in range(14):                                  # equaliser bars along the ground
@@ -778,7 +787,7 @@ def draw_sound(surface, app) -> None:
         x = 22 + i * 13
         for j in range(0, h, 4):
             color = ui.GAIN if j < 14 else (ui.GOLD if j < 24 else ui.LOSS)
-            surface.fill(color, (x, 300 - j, 10, 3))
+            gfx.rect(surface, color, (x, 300 - j, 10, 3), 0, 1.5)
     draw_hippo(surface, t, (562, 322))
     shake = (round(3 * math.sin(t * 43)), round(2 * math.sin(t * 57 + 1.3)))
     ui.text(surface, TEXT["sound_title"], (282 + shake[0], 232 + shake[1]), 7, ui.WHITE, "center", True,
@@ -796,6 +805,26 @@ def draw_credits(surface, app) -> None:
     ui.prompt(surface, _say(app, "play_again"), (W // 2, 339), t)
 
 
+_round_cache: dict = {}
+
+
+def _rounded(picture, radius: float):
+    """A photo with smooth round corners."""
+    key = (id(picture), radius)
+    if key not in _round_cache:
+        w, h = gfx.size_of(picture)
+        mask = gfx.surface((w, h))
+        gfx.rect(mask, ui.WHITE, (0, 0, round(w), round(h)), 0, radius)
+        out = picture.copy().convert_alpha() if pygame.display.get_surface() else picture.copy()
+        if out.get_bitsize() != 32 or not (out.get_flags() & pygame.SRCALPHA):
+            tmp = pygame.Surface(out.get_size(), pygame.SRCALPHA)
+            tmp.blit(out, (0, 0))
+            out = tmp
+        out.blit(pygame.transform.smoothscale(mask, out.get_size()), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        _round_cache[key] = out
+    return _round_cache[key]
+
+
 def _credits_rows():
     rows = TEXT["credits"]
     if rows and isinstance(rows[0], tuple):               # an old flat list: one row
@@ -805,9 +834,9 @@ def _credits_rows():
 
 def _credits_static(surface, app) -> None:
     surface.fill(ui.CREAM_LIGHT)
-    for y in range(16, H - 16, 16):                       # a faint woven pattern
-        for x in range((y // 16) % 2 * 16, W, 32):
-            surface.fill(ui.CREAM, (x, y, 16, 16))
+    for y in range(20, H - 10, 22):                       # soft dots
+        for x in range((y // 22) % 2 * 22, W + 22, 44):
+            gfx.circle(surface, ui.CREAM, (x, y), 6)
     rows = _credits_rows()
     photo_h, gap, label = 118, 70, 18
     y = 16
@@ -817,12 +846,11 @@ def _credits_static(surface, app) -> None:
         x = (W - sum(widths) - gap * (len(people) - 1)) // 2
         for (file, role), picture, width in zip(people, pictures, widths):
             frame = pygame.Rect(x, y, width, photo_h)
-            ui.panel(surface, frame.inflate(10, 10), ui.GOLD, ui.INK, depth=4, side=ui.GOLD_DARK, chamfer=3)
+            ui.panel(surface, frame.inflate(12, 12), ui.GOLD, ui.INK, depth=4, side=ui.GOLD_DARK, radius=10)
             if picture is not None:
-                surface.blit(picture, frame)
+                gfx.blit(surface, _rounded(picture, 6), frame.topleft)
             else:
-                surface.fill(ui.CREAM_DARK, frame)
-            pygame.draw.rect(surface, ui.INK, frame, 1)
+                gfx.rect(surface, ui.CREAM_DARK, frame, 0, 6)
             ui.text(surface, role, (frame.centerx, frame.bottom + 13), 2, ui.INK, "midtop", True,
                     shadow=ui.CREAM_DARK)
             x += width + gap
@@ -861,7 +889,7 @@ def _menu_button(surface) -> None:
     rect.center = (x, y)
     ui.panel(surface, rect, ui.INK, ui.GOLD, chamfer=3, light=ui.GREY_DARK, dark=ui.INK)
     for dy in (-5, 0, 5):
-        surface.fill(ui.GOLD_LIGHT, (x - 6, y + dy - 1, 12, 2))
+        gfx.line(surface, ui.GOLD_LIGHT, (x - 5, y + dy), (x + 5, y + dy), 2)
 
 
 def _draw_menu(surface, app) -> None:
@@ -886,11 +914,11 @@ def draw_rotate(surface, app) -> None:
     scenery.draw(surface, "sunset", app.clock, sun=False)
     t = app.scene_time
     turn = 90 * (0.5 - 0.5 * math.cos(t * 2.2))
-    phone = pygame.Surface((70, 120), pygame.SRCALPHA)
-    ui.panel(phone, phone.get_rect(), ui.INK, ui.GOLD, chamfer=8, shadow=False, light=ui.GREY_DARK, dark=ui.INK)
-    phone.fill(ui.CREAM, (8, 14, 54, 88))
-    turned = pygame.transform.rotate(phone, -turn)
-    surface.blit(turned, turned.get_rect(center=(W // 2, 100)))
+    phone = gfx.surface((70, 120))
+    ui.panel(phone, (0, 0, 70, 120), ui.INK, ui.GOLD, shadow=False, light=ui.GREY_DARK, dark=ui.INK, radius=12)
+    gfx.rect(phone, ui.CREAM, (8, 14, 54, 88), 0, 4)
+    turned = pygame.transform.rotozoom(phone, -turn, 1)
+    gfx.place(surface, turned, (W // 2, 100), "center")
     ui.text(surface, TEXT["rotate_1"], (W // 2, 200), 5, ui.WHITE, "center", True, outline=ui.INK, depth=3,
             depth_color=ui.GOLD_DARK)
     ui.text(surface, TEXT["rotate_2"], (W // 2, 252), 5, ui.WHITE, "center", True, outline=ui.INK, depth=3,

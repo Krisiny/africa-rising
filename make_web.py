@@ -88,9 +88,6 @@ def add_version(folder: Path, name: str) -> None:
     html = page.read_text(encoding="utf-8")
     for file in (f"{name}.tar.gz", f"{name}.apk"):
         html = html.replace(f'"{file}"', f'"{file}?v={version}"')
-    # the game is pixel art: the browser must scale the canvas up sharp, not blurry
-    html = html.replace("canvas.emscripten {", "canvas.emscripten {\n            image-rendering: crisp-edges;"
-                        "\n            image-rendering: pixelated;", 1)
     page.write_text(html, encoding="utf-8")
 
 
