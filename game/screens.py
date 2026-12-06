@@ -14,7 +14,7 @@ import pygame
 import config
 from config import TEXT
 from game import board, gfx, scenery, ui
-from game.mascot import draw_hippo, draw_lion
+from game.mascot import draw_hippo, draw_lion, prepare_lion
 from game.webstore import WEB
 
 W, H = ui.W, ui.H
@@ -166,6 +166,9 @@ def draw_title(surface, app) -> None:
         k = ui.ease_back(min(1.0, (t - 0.9) / 0.4))
         half = (ui.width(TEXT["subtitle"], 2, True) + 28) // 2 + 14
         ui.ribbon(surface, (max(190, half), 228 + 30 * (1 - k)), TEXT["subtitle"], ui.LOSS)
+    if t > 1.1 and TEXT.get("created_by"):
+        ui.text(surface, TEXT["created_by"], (max(190, half), 266), 1.5, ui.WHITE, "center", True,
+                outline=ui.INK, alpha=round(255 * min(1.0, (t - 1.1) / 0.5)))
     if t > 1.3:
         ui.prompt(surface, _say(app, "press_start"), (W // 2, 326), t)
 
@@ -804,6 +807,54 @@ def _podium(surface, app, top3, t) -> None:
                     outline=ui.INK)
 
 
+def _final_number_style(value: int) -> dict:
+    main = ui.value_color(value) if value else ui.GREY
+    return dict(outline=ui.INK, depth=5, depth_color=ui.value_dark(value),
+                gradient=[ui.WHITE, ui.shade(main, 1.5), ui.shade(main, 1.2)])
+
+
+_final_prep: dict = {}
+_bar_masks: dict = {}
+NUMBER_BUILD_MS = 3          # time per frame spent making the numbers the count will show next
+
+
+def _prepare_final_single(app, final: float, scale: float) -> None:
+    """The count-up needs a new lion and a new big number again and again. Both
+    are made ahead, a little every frame, so the screen never stops to draw them."""
+    import time
+    key = (id(app.state), final, scale, gfx.S)
+    if _final_prep.get("key") != key:
+        steps = 64
+        prepare_lion([final * i / steps for i in range(steps + 1)], scale)
+        last = round(final)
+        sign = 1 if last >= 0 else -1
+        _final_prep.update(key=key, numbers=list(range(0, last + sign, sign)), build=None)
+    deadline = time.perf_counter() + NUMBER_BUILD_MS / 1000
+    while time.perf_counter() < deadline:
+        build = _final_prep["build"]
+        if build is None:
+            if not _final_prep["numbers"]:
+                return
+            v = _final_prep["numbers"].pop(0)
+            st = _final_number_style(v)
+            build = ui.render_later(ui.signed_pct(v), 8, ui.WHITE, True, st["outline"], None, st["depth"],
+                                    st["depth_color"], st["gradient"])
+            if not isinstance(build, GeneratorType):
+                continue                                    # it was ready
+            _final_prep["build"] = build
+        if next(build, StopIteration) is StopIteration:
+            _final_prep["build"] = None
+
+
+def _bar_mask(size) -> pygame.Surface:
+    key = (tuple(size), gfx.S)
+    if key not in _bar_masks:
+        mask = gfx.surface(size)
+        gfx.rect(mask, ui.WHITE, (0, 0, size[0], size[1]), 0, 12)
+        _bar_masks[key] = mask
+    return _bar_masks[key]
+
+
 def _draw_final_single(surface, app) -> None:
     """Singleplayer: the progress as a number and a bar that fills from the middle,
     with a lion on the right that gets fat (gains) or thin (losses) as it fills."""
@@ -815,9 +866,12 @@ def _draw_final_single(surface, app) -> None:
     shown = app.final_progress()
     value = round(shown)
     scale = state.rounds * max(abs(v) for r in app.content.results.values() for v in r.values)
+    final = state.scores[code]
+    _prepare_final_single(app, final, scale)
 
     app.confetti.draw(surface)
-    draw_lion(surface, shown, scale, t)                     # behind the text, so that stays readable
+    settled = shown == final                                # the count is over: the lion breathes
+    draw_lion(surface, shown, scale, t, settled=settled)   # behind the text, so that stays readable
     x = 214
     size = 4
     while size > 2 and ui.width(TEXT["single_final_title"], size, True) > 2 * x - 16:
@@ -827,10 +881,8 @@ def _draw_final_single(surface, app) -> None:
     label_w = 16 + ui.width(country.name, 3, True)
     ui.pawn(surface, (x - label_w // 2 + 6, 90), country.color, 2, shadow=False)
     ui.text(surface, country.name, (x - label_w // 2 + 20, 80), 3, ui.WHITE, "midleft", True, outline=ui.INK)
-    main = ui.value_color(value) if value else ui.GREY
-    num = ui.text(surface, ui.signed_pct(value), (x + 8, 140), 8, ui.WHITE, "center", True, outline=ui.INK,
-                  depth=5, depth_color=ui.value_dark(value),
-                  gradient=[ui.WHITE, ui.shade(main, 1.5), ui.shade(main, 1.2)])
+    num = ui.text(surface, ui.signed_pct(value), (x + 8, 140), 8, ui.WHITE, "center", True,
+                  **_final_number_style(value))
     if value:
         ui.draw_icon(surface, "up" if value > 0 else "down", (num.left - 18, 140), 3)
 
@@ -853,9 +905,7 @@ def _draw_final_single(surface, app) -> None:
         gfx.fill(layer, (0, 0, 0, 0), (local.right, 0, bar.w - local.right, bar.h))
         gfx.frect(layer, ui.shade(color, 1.35), local.x, 3, local.w, 3)
         gfx.frect(layer, ui.shade(color, 0.75), local.x, bar.h - 5, local.w, 4)
-        mask = gfx.surface(bar.size)
-        gfx.rect(mask, ui.WHITE, (0, 0, bar.w, bar.h), 0, 12)
-        layer.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        layer.blit(_bar_mask(bar.size), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
         gfx.blit(surface, layer, bar.topleft)
     gfx.line(surface, ui.INK, (bar.centerx, bar.y - 6), (bar.centerx, bar.bottom + 5), 2)
     for bx, v in ((bar.left, -scale), (bar.centerx, 0), (bar.right, scale)):
@@ -1041,13 +1091,15 @@ def _credits_static(surface, app) -> None:
         for x in range((y // 22) % 2 * 22, W + 22, 44):
             gfx.circle(surface, ui.CREAM, (x, y), 6)
     rows = _credits_rows()
-    photo_h, gap, label = 118, 70, 18
+    nicknames = any(len(person) > 2 and person[2] for people in rows for person in people)
+    photo_h, gap, label = (106, 90, 34) if nicknames else (118, 70, 18)
     y = 16
     for people in rows:
-        pictures = [ui.image(file, photo_h) for file, _role in people]
+        pictures = [ui.image(person[0], photo_h) for person in people]
         widths = [round(gfx.size_of(p)[0]) if p else photo_h * 3 // 4 for p in pictures]
         x = (W - sum(widths) - gap * (len(people) - 1)) // 2
-        for (file, role), picture, width in zip(people, pictures, widths):
+        for person, picture, width in zip(people, pictures, widths):
+            role, nickname = person[1], (person[2] if len(person) > 2 else "")
             frame = pygame.Rect(x, y, width, photo_h)
             ui.panel(surface, frame.inflate(12, 12), ui.GOLD, ui.INK, depth=4, side=ui.GOLD_DARK, radius=10)
             if picture is not None:
@@ -1056,6 +1108,8 @@ def _credits_static(surface, app) -> None:
                 gfx.rect(surface, ui.CREAM_DARK, frame, 0, 6)
             ui.text(surface, role, (frame.centerx, frame.bottom + 13), 2, ui.INK, "midtop", True,
                     shadow=ui.CREAM_DARK)
+            if nickname:
+                ui.text(surface, nickname, (frame.centerx, frame.bottom + 31), 1.5, ui.GOLD_DARK, "midtop", True)
             x += width + gap
         y += photo_h + 13 + label + 7
 

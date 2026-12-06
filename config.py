@@ -25,6 +25,7 @@ TEXT = {
 
     # Title screen
     "subtitle": "Run a country. Grow its economy.",
+    "created_by": "Created by: Kristof Rosina, Andrej Stojkovic",
     "press_start": "Press Space to start",
 
     # How to play
@@ -87,9 +88,10 @@ TEXT = {
 
     # Credits after the final results: (photo in assets/images/, text under it)
     # one list per row, from top to bottom
+    # photo, role, nickname (shown smaller under the role; leave it out if not needed)
     "credits": [
-        [("andrej.jpg", "The CEO"), ("manager.jpg", "The Manager")],
-        [("kristof.jpg", "The Programmer")],
+        [("andrej.jpg", "The CEO", "(Dark Lion)"), ("manager.jpg", "The Manager", "(Unseen Collaborator)")],
+        [("kristof.jpg", "The Programmer", "(Victim of the Lion)")],
     ],
 
     # Touch screens: these replace the keyboard texts once the screen is tapped

@@ -1,4 +1,4 @@
-"""Cartoon animals in pixel art: the lion on the singleplayer "Your final
+"""Cartoon animals: the lion on the singleplayer "Your final
 progress" screen and the hippo with headphones on the "SOUND ON!!!" screen.
 
 The lion reacts to the GDP growth shown on screen while that number counts up:
@@ -9,13 +9,13 @@ The lion reacts to the GDP growth shown on screen while that number counts up:
 * losses make it skinny and sad, and at SKELETON_AT % or lower only its
   skeleton is left
 
-Everything is drawn with simple shapes on the small pixel canvas, so the
-outlines come out crisp and pixelated. The lion faces left, towards the bar.
+Everything is drawn with smooth simple shapes. The lion faces left, towards the bar.
 """
 
 from __future__ import annotations
 
 import math
+import time
 
 import pygame
 
@@ -42,46 +42,188 @@ LEG = 30                      # leg length
 HEAD_R = 23                   # head size at 0 %
 
 
-def draw_lion(surface, value: float, scale: float, t: float, home=(527, 312)) -> None:
+# Drawing the lion takes about 150 smooth shapes, far too slow to repeat every
+# frame in the browser. So each pose (the growth rounded to a small step) is
+# drawn once, a few shapes per frame in the background, and kept as a picture.
+# Every frame then only places that picture, its shadow and the balloon string.
+BUILD_MS = 5                   # time per frame spent drawing poses that are not ready yet
+BREATHS = (-2, -1, 0, 1, 2)    # breathing poses (0.6 % bigger or smaller per step), once it has stopped growing
+_MAX_PIXELS = 12_000_000       # kept poses (about 50 MB); the oldest are dropped first
+
+_poses: dict = {}              # key -> (picture, top-left in real pixels, pose)
+_queue: list = []              # keys to draw next, in the order the count will need them
+_building = None               # (key, generator) of the pose being drawn
+_shown = None                  # the key last put on the screen
+_scratch = None                # a screen-sized drawing sheet, shared by all builds
+
+
+class _Pose:
+    """Where everything goes for one (rounded) growth value."""
+
+    def __init__(self, value: float, scale: float, breath: int, home):
+        self.value, self.home = value, home
+        self.bones = value <= SKELETON_AT
+        self.gain = gain = min(1.0, value / scale) if value > 0 and scale > 0 else 0.0
+        self.loss = loss = min(1.0, value / SKELETON_AT) if value < 0 else 0.0
+        breathe = 1 + 0.006 * breath
+        self.rx = BODY_RX * (1 + 3.6 * gain) * (1 - 0.30 * loss) * breathe
+        self.ry = BODY_RY * (1 + 5.0 * gain) * (1 - 0.55 * loss) * breathe
+        self.hr = HEAD_R * (1 + 0.8 * gain) * (1 - 0.15 * loss)
+        gx, gy = home
+        stand = (gx, gy - LEG - self.ry * 0.75)
+        fly = (gx + (ui.W / 2 - gx) * gain, 157)
+        self.floating = f = max(0.0, min(1.0, (value - FLOAT_FROM) / 2))
+        self.cx = stand[0] + (fly[0] - stand[0]) * f
+        self.cy = stand[1] + (fly[1] - stand[1]) * f
+        self.hx = max(self.hr * 1.5, self.cx - self.rx * 0.78)    # the head always stays on the screen
+        self.hy = max(self.hr * 1.5, self.cy - self.ry * 0.55)
+        self.lw = 12 * (1 + 0.6 * gain) * (1 - 0.45 * loss)
+
+    def bounds(self) -> pygame.FRect:
+        """Everything that goes into the picture, in layout units."""
+        gx, gy = self.home
+        if self.bones:
+            return pygame.FRect(gx - 75, gy - 115, 165, 128)
+        cx, cy, rx, ry, hr = self.cx, self.cy, self.rx, self.ry, self.hr
+        tail = 40 + rx * 0.15
+        x0 = min(cx - rx, self.hx - hr * 1.6) - 4
+        x1 = cx + rx * 0.92 + tail + 12
+        y0 = min(cy - ry, self.hy - hr * 1.6, cy - ry * 0.15 - tail * 0.9 - 12) - 4
+        y1 = cy + ry * 0.75 + LEG + self.lw + 6
+        return pygame.FRect(x0, y0, x1 - x0, y1 - y0)
+
+
+def _round_value(value: float, scale: float) -> float:
+    """The growth rounded to the step the lion changes in."""
+    if value <= SKELETON_AT:
+        return float(SKELETON_AT)
+    step = max(0.5, scale / 32) if value > 0 else 0.25
+    return round(value / step) * step
+
+
+def _key(value, scale, breath, home):
+    v = _round_value(value, scale)
+    return (v, 0 if v <= SKELETON_AT else breath, scale, tuple(home), gfx.S)
+
+
+def prepare_lion(values, scale: float, home=(527, 312)) -> None:
+    """Start drawing the poses for these values (in this order) in the background."""
+    global _queue
+    keys = []
+    for v in values:
+        k = _key(v, scale, 0, home)
+        if k not in keys:
+            keys.append(k)
+    _queue = keys
+
+
+def draw_lion(surface, value: float, scale: float, t: float, home=(527, 312), settled: bool = False) -> None:
     """Draw the lion for a shown GDP growth of `value` %.
 
     `scale` is the biggest possible growth (the lion then fills the screen),
     `t` is the time in seconds (for bobbing and breathing), `home` is where
-    its feet stand at 0 %.
+    its feet stand at 0 %. `settled`: the value has stopped changing, so the
+    lion breathes.
     """
-    gain = min(1.0, value / scale) if value > 0 and scale > 0 else 0.0
-    loss = min(1.0, value / SKELETON_AT) if value < 0 else 0.0
-    if value <= SKELETON_AT:
-        _skeleton(surface, home, t)
+    global _shown
+    breath = 0
+    if settled:                                        # up and down: -2 -1 0 1 2 1 0 -1
+        cycle = BREATHS + BREATHS[-2:0:-1]
+        breath = cycle[int(t * 3 / (2 * math.pi) * len(cycle)) % len(cycle)]
+        for b in BREATHS:
+            k = _key(value, scale, b, home)
+            if k not in _poses and k not in _queue:
+                _queue.append(k)
+    want = _key(value, scale, breath, home)
+    _work(want, time.perf_counter() + BUILD_MS / 1000, surface.get_size())
+    key = want if want in _poses else _key(value, scale, 0, home)
+    if key not in _poses:
+        key = _shown
+    if key not in _poses:
         return
-
-    breathe = 1 + 0.02 * math.sin(t * 3)
-    rx = BODY_RX * (1 + 3.6 * gain) * (1 - 0.30 * loss) * breathe
-    ry = BODY_RY * (1 + 5.0 * gain) * (1 - 0.55 * loss) * breathe
-    hr = HEAD_R * (1 + 0.8 * gain) * (1 - 0.15 * loss)
-
-    gx, gy = home
-    stand = (gx, gy - LEG - ry * 0.75)
-    fly = (gx + (ui.W / 2 - gx) * gain, 157 + 6 * math.sin(t * 2.2))
-    floating = max(0.0, min(1.0, (value - FLOAT_FROM) / 2))
-    cx = stand[0] + (fly[0] - stand[0]) * floating
-    cy = stand[1] + (fly[1] - stand[1]) * floating
-
-    shadow_w = rx * 1.7 * (1 - 0.7 * floating)
+    _shown = key
+    picture, (x, y), pose = _poses[key]
+    if pose.bones:
+        surface.blit(picture, (x, y))
+        _skeleton_hairs(surface, home, t)
+        return
+    bob = 6 * math.sin(t * 2.2) * pose.floating
+    shadow_w = pose.rx * 1.7 * (1 - 0.7 * pose.floating)
     if shadow_w > 4:
-        _ell(surface, SHADOW, _rect(gx, gy, shadow_w, 7))
-    if floating > 0:
-        _balloon_string(surface, cx, cy + ry, t)
+        _ell(surface, SHADOW, _rect(home[0], home[1], shadow_w, 7))
+    if pose.floating > 0:
+        _balloon_string(surface, pose.cx, pose.cy + bob + pose.ry, t)
+    surface.blit(picture, (x, y + round(bob * gfx.S)))
+
+
+def _work(want, deadline: float, canvas) -> None:
+    """Draw poses until the time is up: the one on screen first, then the queue."""
+    global _building
+    while True:
+        if _building is None:
+            if want not in _poses:
+                key = want
+            else:
+                while _queue and _queue[0] in _poses:
+                    _queue.pop(0)
+                if not _queue:
+                    return
+                key = _queue.pop(0)
+            _building = (key, _build(key, canvas))
+        key, steps = _building
+        try:
+            next(steps)
+        except StopIteration as done:
+            _keep(key, done.value)
+            _building = None
+        if time.perf_counter() >= deadline:
+            return
+
+
+def _keep(key, entry) -> None:
+    _poses[key] = entry
+    total = sum(p.get_width() * p.get_height() for p, _, _ in _poses.values())
+    for old in list(_poses):
+        if total <= _MAX_PIXELS or old == key:
+            break
+        picture = _poses.pop(old)[0]
+        total -= picture.get_width() * picture.get_height()
+
+
+def _build(key, canvas):
+    """A generator that draws one pose a few shapes at a time and returns
+    (picture, top-left in real pixels, pose)."""
+    global _scratch
+    value, breath, scale, home, _s = key
+    pose = _Pose(value, scale, breath, home)
+    if _scratch is None or _scratch.get_size() != tuple(canvas):
+        _scratch = pygame.Surface(canvas, pygame.SRCALPHA)
+    s = _scratch
+    box = gfx.R(pose.bounds()).clip(s.get_rect())
+    s.fill((0, 0, 0, 0), box)
+    if pose.bones:
+        yield from _skeleton(s, home)
+    else:
+        yield from _lion_steps(s, pose)
+    return s.subsurface(box).copy(), box.topleft, pose
+
+
+def _lion_steps(surface, pose: _Pose):
+    cx, cy, rx, ry = pose.cx, pose.cy, pose.rx, pose.ry
+    gain, loss, floating = pose.gain, pose.loss, pose.floating
     _tail(surface, cx + rx * 0.92, cy - ry * 0.15, rx, loss)
-    lw = 12 * (1 + 0.6 * gain) * (1 - 0.45 * loss)
+    yield
     for dx in (0.45, 0.2, -0.25, -0.5):            # back legs first, then front legs
-        _leg(surface, cx + rx * dx, cy + ry * 0.35, cy + ry * 0.75 + LEG, lw)
+        _leg(surface, cx + rx * dx, cy + ry * 0.35, cy + ry * 0.75 + LEG, pose.lw)
+        yield
 
     body = _rect(cx, cy, rx * 2, ry * 2)
     _ell(surface, OUTLINE, body.inflate(2, 2))
     _ell(surface, FUR, body)
+    yield
     _ell(surface, ui.shade(FUR, 0.85), _rect(cx + rx * 0.1, cy + ry * 0.12, rx * 1.85, ry * 1.8))
     _ell(surface, FUR, _rect(cx - rx * 0.05, cy - ry * 0.05, rx * 1.8, ry * 1.75))
+    yield
     _ell(surface, LIGHT, _rect(cx - rx * 0.08, cy + ry * 0.22, rx * 1.25, ry * 1.2))
     if gain > 0.15:
         gfx.circle(surface, OUTLINE, (_f(cx - rx * 0.05), _f(cy + ry * 0.45)), max(1, _f(ry * 0.03)))
@@ -92,10 +234,8 @@ def draw_lion(surface, value: float, scale: float, t: float, home=(527, 312)) ->
         for i in range(3):
             rib = _rect(cx + rx * 0.1, cy - ry * 0.35 + i * ry * 0.32, rx * 1.1, ry * 0.7)
             _arc(surface, OUTLINE, rib, math.radians(205), math.radians(335), 1)
-
-    hx = max(hr * 1.5, cx - rx * 0.78)                # the head always stays on the screen
-    hy = max(hr * 1.5, cy - ry * 0.55)
-    _head(surface, hx, hy, hr, gain, loss)
+    yield
+    yield from _head(surface, pose.hx, pose.hy, pose.hr, gain, loss)
 
 
 class _E:
@@ -164,13 +304,15 @@ def _balloon_string(surface, x, y, t) -> None:
     gfx.polygon(surface, OUTLINE, knot, 1)
 
 
-def _head(surface, hx, hy, hr, gain, loss) -> None:
+def _head(surface, hx, hy, hr, gain, loss):
+    """Drawn in a few steps (a generator)."""
     puffs = 14
     for ring, color in ((1.08, OUTLINE), (1.0, MANE_DARK), (0.95, MANE)):
         for i in range(puffs):
             a = 2 * math.pi * i / puffs
             p = (_f(hx + math.cos(a) * hr * 1.02), _f(hy + math.sin(a) * hr * 1.02))
             gfx.circle(surface, color, p, _f(hr * 0.45 * ring) + (1 if color == OUTLINE else 0))
+        yield
     for side in (-1, 1):
         ear = (_f(hx + side * hr * 0.62), _f(hy - hr * 0.78))
         gfx.circle(surface, OUTLINE, ear, _f(hr * 0.26) + 1)
@@ -180,6 +322,7 @@ def _head(surface, hx, hy, hr, gain, loss) -> None:
     gfx.circle(surface, OUTLINE, head, _f(hr) + 1)
     gfx.circle(surface, FUR, head, _f(hr))
     gfx.circle(surface, ui.shade(FUR, 1.15), (_f(hx - hr * 0.25), _f(hy - hr * 0.3)), _f(hr * 0.45))
+    yield
 
     muzzle = _rect(hx - hr * 0.05, hy + hr * 0.38, hr * 0.95, hr * 0.6)
     _ell(surface, LIGHT, muzzle)
@@ -226,11 +369,18 @@ def _mouth(surface, mx, my, hr, surprise, loss) -> None:
                         math.radians(200), math.radians(340), 1)
 
 
-def _skeleton(surface, home, t) -> None:
-    """What is left at SKELETON_AT % or lower: just the bones (and three mane hairs)."""
+def _bones_frame(home):
     gx, gy = home
     rx, ry = BODY_RX * 0.75, BODY_RY * 0.6
     cx, cy = gx, gy - LEG - ry * 1.3
+    return rx, ry, cx, cy, (cx - rx * 1.05, cy - ry * 1.1, HEAD_R * 0.85)
+
+
+def _skeleton(surface, home):
+    """What is left at SKELETON_AT % or lower: just the bones (a generator;
+    the three mane hairs that sway are drawn every frame by _skeleton_hairs)."""
+    gx, gy = home
+    rx, ry, cx, cy, (hx, hy, hr) = _bones_frame(home)
     _ell(surface, SHADOW, _rect(gx, gy, rx * 2, 7))
     for dx in (0.6, 0.35, -0.35, -0.6):
         top, bottom = (cx + rx * dx, cy + ry * 0.2), (cx + rx * dx - 3, gy - 3)
@@ -238,6 +388,7 @@ def _skeleton(surface, home, t) -> None:
         for p in (top, bottom):
             gfx.circle(surface, OUTLINE, (_f(p[0]), _f(p[1])), 4)
             gfx.circle(surface, BONE, (_f(p[0]), _f(p[1])), 3)
+    yield
     spine_y = cy - ry * 0.55
     for i in range(4):
         x = cx - rx * 0.42 + i * rx * 0.26
@@ -247,18 +398,14 @@ def _skeleton(surface, home, t) -> None:
     pelvis = _rect(cx + rx * 0.62, cy - ry * 0.1, rx * 0.45, ry * 0.8)
     _ell(surface, OUTLINE, pelvis.inflate(2, 2))
     _ell(surface, BONE, pelvis)
+    yield
     spine = [(cx + rx * (1.0 - 1.9 * s), cy - ry * 0.55 - 6 * math.sin(math.pi * s)) for s in (i / 11 for i in range(12))]
     tail = [(cx + rx * 1.0 + 5 * i, cy - ry * 0.55 - 3 * i * i / 4) for i in range(1, 8)]
     for p in tail + spine:
         gfx.circle(surface, OUTLINE, (_f(p[0]), _f(p[1])), 4)
         gfx.circle(surface, BONE, (_f(p[0]), _f(p[1])), 3)
+    yield
 
-    hx, hy, hr = cx - rx * 1.05, cy - ry * 1.1, HEAD_R * 0.85
-    for i, lean in enumerate((-0.5, 0.0, 0.5)):
-        base = (hx + (i - 1) * hr * 0.3, hy - hr * 0.9)
-        sway = math.sin(t * 2 + i)
-        gfx.lines(surface, MANE, False, [base, (base[0] + lean * 7 + sway, base[1] - 10),
-                                                 (base[0] + lean * 13 + 2 * sway, base[1] - 15)], 1)
     skull = (_f(hx), _f(hy))
     gfx.circle(surface, OUTLINE, skull, _f(hr) + 1)
     gfx.circle(surface, BONE, skull, _f(hr))
@@ -273,6 +420,16 @@ def _skeleton(surface, home, t) -> None:
         tx, ty = hx - hr * 0.4 + i * hr * 0.2, hy + hr * 0.62
         gfx.frect(surface, OUTLINE, tx - tw / 2 - 0.6, ty - 0.6, tw + 1.2, th + 1.2)
         gfx.frect(surface, (255, 255, 255), tx - tw / 2, ty, tw, th)
+
+
+def _skeleton_hairs(surface, home, t) -> None:
+    """Three mane hairs on the skull, swaying."""
+    hx, hy, hr = _bones_frame(home)[4]
+    for i, lean in enumerate((-0.5, 0.0, 0.5)):
+        base = (hx + (i - 1) * hr * 0.3, hy - hr * 0.97)
+        sway = math.sin(t * 2 + i)
+        gfx.lines(surface, MANE, False, [base, (base[0] + lean * 7 + sway, base[1] - 10),
+                                                 (base[0] + lean * 13 + 2 * sway, base[1] - 15)], 1)
 
 
 # ----- The hippo on the "SOUND ON!!!" screen -----------------------------------------------
