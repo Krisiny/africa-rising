@@ -25,11 +25,11 @@ TEXT = {
 
     # Title screen
     "subtitle": "Run a country. Grow its economy.",
-    "press_start": "Press space to start",
+    "press_start": "Press Space to start",
 
     # How to play
     "how_title": "How to play",
-    "how_step_1": "Roll the die and move.",
+    "how_step_1": "Roll the dice and move.",
     "how_step_2": "Something happens in your country. Pick one of three options in {seconds} seconds.",
     "how_step_2_no_timer": "Something happens in your country. Pick one of three options.",
     "how_step_3": "Smart choices grow your GDP. The highest growth after {rounds} rounds wins.",
@@ -45,7 +45,7 @@ TEXT = {
 
     # Event card
     "seconds_left": "{seconds} s",
-    "times_up": "Time's up, pick now",
+    "times_up": "Time's up! Pick now.",
     "paused": "Paused",
 
     # Reveal
@@ -63,8 +63,8 @@ TEXT = {
     "names_join": " and ",
     "best_moves": "{best} of {turns} best moves",
     "place": "{place}.",
-    "play_again": "Press space to play again or Esc to quit",
-    "final_continue": "Press space to continue",
+    "play_again": "Press Space to play again or Esc to quit",
+    "final_continue": "Press Space to continue",
     "download_log": "Press L to download the game log",
     "log_downloaded": "Game log downloaded",
     "log_missing": "No game log yet",
@@ -83,7 +83,7 @@ TEXT = {
 
     # Sound check before the game starts
     "sound_title": "SOUND ON!!!",
-    "sound_continue": "Press space to play",
+    "sound_continue": "Press Space to play",
 
     # Credits after the final results: (photo in assets/images/, text under it)
     # one list per row, from top to bottom
@@ -129,7 +129,7 @@ TEXT = {
     "controls_title": "Controls",
     "controls": [
         ("Space or Enter", "Start, roll, continue, skip"),
-        ("1 to 6", "Enter a real die roll"),
+        ("1 to 6", "Type in a real dice roll"),
         ("1, 2, 3 or click", "Pick an option"),
         ("U or Backspace", "Undo the last choice"),
         ("P", "Pause or resume the timer"),
