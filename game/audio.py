@@ -8,6 +8,11 @@ every file whose name starts with "background" (background1.mp3,
 background2.mp3, ...), one after another in name order, then from the start
 again. It keeps running from screen to screen without restarting.
 Swapping in new files is all it takes; with no music files the game is silent.
+
+In the web version the music is played by the page's own audio player
+(window.arMusic, added by make_web.py), not by pygame: the browser runs pygame's
+sound between the game's frames, so a slow frame made the music stutter and
+repeat. The browser's player keeps going whatever the game does.
 """
 
 from __future__ import annotations
@@ -29,6 +34,18 @@ FADE_MS = 500
 BACKGROUND = "background"      # background1.mp3, background2.mp3, ... form the background playlist
 MUSIC_TYPES = (".ogg", ".wav", ".mp3")
 MIN_TRACK_TIME = 2.0           # a song counts as finished only after it has played this long
+WEB = sys.platform == "emscripten"
+
+
+def _web_player():
+    """The page's music player (web version only), or None."""
+    if not WEB:
+        return None
+    try:
+        import platform
+        return platform.window.arMusic
+    except Exception:
+        return None
 
 
 def pre_init() -> None:
@@ -160,6 +177,14 @@ class Audio:
         self.track = 0                            # which playlist song is playing
         self.track_time = 0.0                     # how long it has been playing (seconds)
         self.ok = False
+        self.web = _web_player()                  # the browser plays music and sounds (web version)
+        if self.web is not None:
+            self.ok = True
+            try:
+                pygame.mixer.quit()               # pygame's mixer would only use up time between frames
+            except Exception:
+                pass
+            return
         try:
             if not pygame.mixer.get_init():
                 pygame.mixer.init()
@@ -195,6 +220,9 @@ class Audio:
         if not self.ok or self.muted:
             return
         try:
+            if self.web is not None:
+                self.web.sfx(name, SOUND_VOLUME)
+                return
             sound = self.sounds.get(name)
             if sound is not None:
                 sound.set_volume(SOUND_VOLUME)
@@ -218,7 +246,10 @@ class Audio:
         self.current = want
         if want is None:
             try:
-                pygame.mixer.music.fadeout(FADE_MS)
+                if self.web is not None:
+                    self.web.stop(FADE_MS)
+                else:
+                    pygame.mixer.music.fadeout(FADE_MS)
             except Exception:
                 pass
         elif want == BACKGROUND:
@@ -232,7 +263,12 @@ class Audio:
             return
         self.track_time += dt
         try:
-            finished = self.track_time > MIN_TRACK_TIME and not pygame.mixer.music.get_busy()
+            if self.track_time <= MIN_TRACK_TIME:
+                return
+            if self.web is not None:
+                finished = int(self.web.busy()) == 0
+            else:
+                finished = not pygame.mixer.music.get_busy()
         except Exception:
             return
         if finished:
@@ -241,6 +277,14 @@ class Audio:
 
     def _start(self, path: Path, loops: int) -> None:
         self.track_time = 0.0
+        volume = 0.0 if self.muted else self.music_volume
+        if self.web is not None:
+            try:      # the file in the game is an empty stand-in holding the song's fingerprint
+                version = Path(path).read_text(encoding="utf-8").strip()
+                self.web.play(f"music/{Path(path).name}?v={version}", loops != 0, volume, FADE_MS)
+            except Exception:
+                pass
+            return
         try:
             pygame.mixer.music.load(str(path))
             pygame.mixer.music.set_volume(0.0 if self.muted else self.music_volume)
@@ -251,11 +295,14 @@ class Audio:
     def toggle_mute(self) -> bool:
         """Mute or unmute sounds and music. Returns True if now muted."""
         self.muted = not self.muted
-        if self.ok:
-            try:
-                pygame.mixer.music.set_volume(0.0 if self.muted else self.music_volume)
+        volume = 0.0 if self.muted else self.music_volume
+        try:
+            if self.web is not None:
+                self.web.volume(volume)
+            elif self.ok:
+                pygame.mixer.music.set_volume(volume)
                 if self.muted:
                     pygame.mixer.stop()
-            except Exception:
-                pass
+        except Exception:
+            pass
         return self.muted

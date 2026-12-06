@@ -39,12 +39,12 @@ async def custom_site():
     # unpack filesystem from compressed archive into work dir
     if platform.window.location.host.find('.itch.zone')>0:
         import zipfile
-        async with platform.fopen("africa-rising.apk?v=c8c8e30763", "rb") as archive:
+        async with platform.fopen("africa-rising.apk?v=ea4d5ef417", "rb") as archive:
             with zipfile.ZipFile(archive) as zip_ref:
                 zip_ref.extractall(appdir.as_posix())
     else:
         import tarfile
-        async with platform.fopen("africa-rising.tar.gz?v=c8c8e30763", "rb") as archive:
+        async with platform.fopen("africa-rising.tar.gz?v=ea4d5ef417", "rb") as archive:
             tar = tarfile.open(fileobj=archive, mode="r:gz")
             tar.extractall(path=appdir.as_posix(), filter='tar')
             tar.close()
@@ -286,6 +286,80 @@ function show_infobox() {
 
     <script src="https://pygame-web.github.io/cdn/0.9.3//browserfs.min.js"></script>
 
+
+<script>
+window.arMusic = (function () {
+    var el = new Audio(), ctx = null, gain = null, want = false, level = 1, token = 0;
+    var sounds = {"dice": "sounds/dice.wav?v=7581ec9d9d", "step": "sounds/step.wav?v=6a3defc5dd", "good": "sounds/good.wav?v=463abccdd8", "bad": "sounds/bad.wav?v=061d054bbe", "best": "sounds/best.wav?v=2a811e46f6", "tick": "sounds/tick.wav?v=d550425b68", "win": "sounds/win.wav?v=9b2593373c", "select": "sounds/select.wav?v=1c680d223f"}, buffers = {};
+    el.preload = "auto";
+    function setup() {
+        if (ctx) return;
+        try {
+            var AC = window.AudioContext || window.webkitAudioContext;
+            ctx = new AC();
+            gain = ctx.createGain();
+            gain.gain.value = 0;
+            ctx.createMediaElementSource(el).connect(gain);
+            gain.connect(ctx.destination);
+        } catch (e) { ctx = null; gain = null; return; }
+        Object.keys(sounds).forEach(function (name) {
+            fetch(sounds[name]).then(function (r) { return r.arrayBuffer(); }).then(function (data) {
+                ctx.decodeAudioData(data, function (buffer) { buffers[name] = buffer; }, function () {});
+            }).catch(function () {});
+        });
+    }
+    function ramp(to, ms) {
+        if (gain) {
+            var now = ctx.currentTime, g = gain.gain;
+            g.cancelScheduledValues(now);
+            g.setValueAtTime(g.value, now);
+            g.linearRampToValueAtTime(to, now + Math.max(0.01, ms / 1000));
+        } else {
+            el.volume = Math.max(0, Math.min(1, to));
+        }
+    }
+    function start() {
+        if (!want) return;
+        setup();
+        if (ctx && ctx.state !== "running") ctx.resume().catch(function () {});
+        if (el.paused) el.play().catch(function () {});
+    }
+    ["pointerdown", "touchend", "mousedown", "keydown"].forEach(function (type) {
+        document.addEventListener(type, start, true);
+    });
+    document.addEventListener("visibilitychange", function () {
+        if (document.hidden) { el.pause(); if (ctx) ctx.suspend().catch(function () {}); }
+        else start();
+    });
+    return {
+        play: function (url, loop, volume, fadeMs) {
+            token++; want = true; level = volume;
+            setup();
+            ramp(0, 1);
+            el.src = url; el.loop = !!loop;
+            start();
+            ramp(level, fadeMs);
+        },
+        stop: function (fadeMs) {
+            var mine = ++token; want = false;
+            ramp(0, fadeMs);
+            setTimeout(function () { if (mine === token) el.pause(); }, fadeMs + 50);
+        },
+        volume: function (volume) { level = volume; ramp(volume, 60); },
+        sfx: function (name, volume) {
+            setup();
+            var buffer = buffers[name];
+            if (!ctx || !buffer || ctx.state !== "running") return;
+            var source = ctx.createBufferSource(), g = ctx.createGain();
+            source.buffer = buffer; g.gain.value = volume;
+            source.connect(g); g.connect(ctx.destination);
+            source.start();
+        },
+        busy: function () { return (want && !el.ended) ? 1 : 0; },
+        position: function () { return el.paused ? -1 : el.currentTime; }
+    };
+})();
+</script>
 </head>
 
 <body>

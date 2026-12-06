@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 import random
 from pathlib import Path
+from types import GeneratorType
 
 import pygame
 
@@ -238,11 +239,35 @@ def render(s, size: float = 2, color=INK, bold: bool = False, outline=None, shad
     s = str(s)
     if outline is None and shadow is None and not depth and not gradient:
         return _plain(s, size, color, bold), 0, 0
+    build = render_later(s, size, color, bold, outline, shadow, depth, depth_color, gradient)
+    if not isinstance(build, GeneratorType):
+        return build                         # it was ready
+    while True:
+        try:
+            next(build)
+        except StopIteration as done:
+            return done.value
+
+
+def render_later(s, size: float = 2, color=INK, bold: bool = False, outline=None, shadow=None,
+                 depth: float = 0, depth_color=None, gradient=None):
+    """The same as render(), for styled text, but as small steps: a generator that
+    builds the text a few pieces at a time (one step per frame keeps the game
+    smooth) and returns render()'s result at the end. If the text is already
+    built, the result itself is returned instead."""
+    s = str(s)
     key = ("style", s, size, rgb(color), bold, outline and rgb(outline), shadow and rgb(shadow), depth,
            depth_color and rgb(depth_color), tuple(rgb(c) for c in gradient) if gradient else None, gfx.S)
     hit = _text_cache.get(key)
     if hit is not None:
         return hit
+    return _build_styled(key, s, size, color, bold, outline, shadow, depth, depth_color, gradient)
+
+
+BLITS_PER_STEP = 5
+
+
+def _build_styled(key, s, size, color, bold, outline, shadow, depth, depth_color, gradient):
     k = 2                                                    # supersampling factor
     S2 = gfx.S * k
     style = _style(size, bold)
@@ -255,22 +280,24 @@ def render(s, size: float = 2, color=INK, bold: bool = False, outline=None, shad
     top = f.get_ascent() - cap
     if gradient:
         cols = [rgb(c) for c in gradient]
-        bands = pygame.Surface(mask.get_size(), pygame.SRCALPHA)
+        column = pygame.Surface((1, mask.get_height()), pygame.SRCALPHA)   # one pixel wide, then stretched
         for y in range(mask.get_height()):
             g = min(1.0, max(0.0, (y - top) / max(1, cap))) * (len(cols) - 1)
             i = min(len(cols) - 2, int(g)) if len(cols) > 1 else 0
-            col = mix(cols[i], cols[min(len(cols) - 1, i + 1)], g - i)
-            bands.fill((*col, 255), (0, y, mask.get_width(), 1))
+            column.set_at((0, y), (*mix(cols[i], cols[min(len(cols) - 1, i + 1)], g - i), 255))
+        bands = pygame.transform.scale(column, mask.get_size())
         face = mask.copy()
         face.blit(bands, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
     else:
         face = f.render(s, True, rgb(color))
+    yield
     o = round((0.9 if size < 4 else 1.5) * S2) if outline is not None else 0
     dpx = round(depth * S2)
     sh = round(size * 0.6 * S2) if shadow is not None else 0
     w = face.get_width() + 2 * o + sh
     h = face.get_height() + 2 * o + dpx + sh
     surf = pygame.Surface((w, h), pygame.SRCALPHA)
+    count = 0
 
     # a thick silhouette (the letters grown by the outline width), built once
     if o:
@@ -279,6 +306,9 @@ def render(s, size: float = 2, color=INK, bold: bool = False, outline=None, shad
             for dy in range(-o, o + 1, max(1, o // 3)):
                 if dx * dx + dy * dy <= o * o + 1:
                     grown.blit(mask, (o + dx, o + dy), special_flags=pygame.BLEND_RGBA_MAX)
+                    count += 1
+                    if count % BLITS_PER_STEP == 0:
+                        yield
     else:
         grown = mask
 
@@ -291,17 +321,25 @@ def render(s, size: float = 2, color=INK, bold: bool = False, outline=None, shad
         sil = tinted(grown, shadow)
         for dy in range(0, dpx + 1, max(1, dpx // 6 or 1)):
             surf.blit(sil, (sh, sh + dy))
+        yield
     if outline is not None:
         sil = tinted(grown, outline)
         step = max(1, S2 // 3)
         for dy in list(range(0, dpx, step)) + [dpx]:
             surf.blit(sil, (0, dy))
+            count += 1
+            if count % BLITS_PER_STEP == 0:
+                yield
     if dpx:
         side = tinted(mask, depth_color or (0, 0, 0))
         step = max(1, S2 // 3)
         for dy in list(range(dpx, 0, -step)):
             surf.blit(side, (o, o + dy))
+            count += 1
+            if count % BLITS_PER_STEP == 0:
+                yield
     surf.blit(face, (o, o))
+    yield
     small = pygame.transform.smoothscale(surf, (max(1, round(w / k)), max(1, round(h / k))))
     return _remember(key, (prep(small), round(o / k), round(o / k)))
 

@@ -43,6 +43,10 @@ installing anything: https://krisiny.github.io/africa-rising/
   close its own tab).
 - Sound starts after the first click. Browsers need .ogg audio, so
   make_web.py converts .mp3/.wav music and sounds to .ogg automatically.
+- In the browser, music and sounds are played by the web page itself
+  (make_web.py puts them in `docs/music/` and `docs/sounds/`), not by
+  pygame. That way the music never stutters when the game is busy for a
+  moment, and the game file is small, so the page starts quickly.
 - After changing the game or content.xlsx, rebuild and publish it:
 
   ```

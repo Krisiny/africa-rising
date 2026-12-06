@@ -7,6 +7,7 @@ Each function gets the App, reads what it needs and draws on `surface`.
 from __future__ import annotations
 
 import math
+from types import GeneratorType
 
 import pygame
 
@@ -564,12 +565,24 @@ def _reveal_backdrop(surface, app, main) -> None:
             draw_board_scene(app.backdrop, app, still=True)
             ui.darken(app.backdrop, gfx.screen_rect(), 120)
         ui.darken(app.backdrop, gfx.screen_rect(), 40)
+        app.backdrop.blit(_reveal_glow(main), (0, 0))
+    surface.blit(app.backdrop, (0, 0))
+
+
+_glows: dict = {}
+
+
+def _reveal_glow(main) -> pygame.Surface:
+    """The light rays and glow behind the answer's number, drawn once per colour."""
+    key = (ui.rgb(main), gfx.S)
+    glow = _glows.get(key)
+    if glow is None:
         glow = gfx.surface((W, H))
         ui.rays(glow, REVEAL_NUMBER, 430, (*ui.shade(main, 1.4), 55), 0.12, 16)
         for i in range(16):
             gfx.circle(glow, (*ui.shade(main, 1.5), 9), REVEAL_NUMBER, 150 - i * 7)
-        app.backdrop.blit(glow, (0, 0))
-    surface.blit(app.backdrop, (0, 0))
+        _glows[key] = glow
+    return glow
 
 
 def draw_reveal(surface, app) -> None:
@@ -689,15 +702,23 @@ def reveal_texts(app, code: str, event) -> list:
         for shown in range(0, value + (1 if value >= 0 else -1), 1 if value >= 0 else -1):
             jobs.append((ui.signed_pct(shown), _number_size(value), main, dark))
         jobs.append(("medal", ui.medal_kind(value)))
+        jobs.append(("glow", main))
     return jobs
 
 
-def warm(job) -> None:
+def warm(job):
+    """Prepare one thing from reveal_texts(). Big numbers come back as a generator
+    of small steps (see ui.render_later); anything else is done at once (None)."""
     if job[0] == "medal":
         ui.medal_sprite(job[1], 66)
-        return
+        return None
+    if job[0] == "glow":
+        _reveal_glow(job[1])
+        return None
     label, size, main, dark = job
-    ui.render(label, size, ui.WHITE, True, ui.INK, None, 4, dark, [ui.WHITE, ui.shade(main, 1.6), ui.shade(main, 1.3)])
+    build = ui.render_later(label, size, ui.WHITE, True, ui.INK, None, 4, dark,
+                            [ui.WHITE, ui.shade(main, 1.6), ui.shade(main, 1.3)])
+    return build if isinstance(build, GeneratorType) else None
 
 
 # ----- Final results ------------------------------------------------------------------

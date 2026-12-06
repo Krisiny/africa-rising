@@ -281,6 +281,7 @@ class App:
         self.board_still = None
         # prepare the answer screen's numbers and coin a little at a time (no hiccup later)
         self.warm_jobs = screens.reveal_texts(self, self.state.current_team, event) if event else []
+        self.warm_build = None
         count = len(event.options) if event else 3
         self.order = random.sample(range(count), count)    # the answers in a new random order
         self.timer_left = float(config.TIMER_SECONDS)
@@ -670,9 +671,14 @@ class App:
             self.open_event()
 
     def _update_event(self, dt) -> None:
-        jobs = getattr(self, "warm_jobs", None)
-        if jobs and self.scene_time > 0.6:
-            screens.warm(jobs.pop())
+        # prepare the answer screen one small step per frame (see open_event)
+        if self.scene_time > 0.6:
+            build = getattr(self, "warm_build", None)
+            if build is not None:
+                if next(build, StopIteration) is StopIteration:
+                    self.warm_build = None
+            elif getattr(self, "warm_jobs", None):
+                self.warm_build = screens.warm(self.warm_jobs.pop())
         if self.paused or self.timer_left <= 0:
             return
         before = self.timer_left
